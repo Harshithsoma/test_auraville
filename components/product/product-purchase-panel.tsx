@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Product } from "@/types/product";
 import { useCartStore } from "@/stores/cart-store";
+import { useCartStock } from "@/hooks/use-cart-stock";
 import { Button } from "@/components/ui/button";
 import { PriceWithCompare } from "@/components/ui/price";
 import { QuantityStepper } from "@/components/ui/quantity-stepper";
@@ -24,7 +25,7 @@ export function ProductPurchasePanel({
 }: ProductPurchasePanelProps) {
   const addItem = useCartStore((state) => state.addItem);
   const openDrawer = useCartStore((state) => state.openDrawer);
-  const getAvailableStock = useCartStore((state) => state.getAvailableStock);
+  const getAvailableStock = useCartStock();
   const pushCartNotice = useCartStore((state) => state.pushCartNotice);
   const [quantity, setQuantity] = useState(1);
   const [status, setStatus] = useState("");
@@ -153,11 +154,9 @@ export function ProductPurchasePanel({
             {availabilityLabel}
           </span>
         </div>
-        {product.reviewCount > 0 ? (
-          <div className="mt-2 hidden lg:block">
-            <RatingStars rating={product.rating} reviewCount={product.reviewCount} />
-          </div>
-        ) : null}
+        <div className="mt-2 hidden lg:block">
+          <RatingStars rating={product.rating} reviewCount={product.reviewCount} />
+        </div>
       </section>
 
       <section className="order-2 rounded-xl border border-[var(--line)] bg-white p-4 lg:order-1 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0">

@@ -177,7 +177,7 @@ async function confirmOrderPayment(
         );
       }
 
-      if (order.status === "confirmed" && order.payment.status === "paid") {
+      if (order.payment.status === "paid" || order.payment.status === "refunded") {
         if (params.failIfAlreadyConfirmed) {
           throw new HttpError(
             409,
@@ -187,25 +187,7 @@ async function confirmOrderPayment(
           );
         }
 
-        return {
-          orderId: order.id,
-          alreadyProcessed: true
-        };
-      }
-
-      if (order.payment.status === "paid") {
-        if (order.status !== "confirmed") {
-          await recordCouponUsageForPaidOrder({
-            tx,
-            order
-          });
-
-          await tx.order.update({
-            where: { id: order.id },
-            data: { status: "confirmed" }
-          });
-        }
-
+        // A later capture must not rewind fulfillment, cancellation, or a refund.
         return {
           orderId: order.id,
           alreadyProcessed: true

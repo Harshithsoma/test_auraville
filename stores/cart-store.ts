@@ -93,6 +93,7 @@ type CartState = {
   promoCode: string | null;
   promoDiscountPercent: number;
   pricing: CartPricingData | null;
+  pricingScope: string | null;
   pricingError: string | null;
   isPricingLoading: boolean;
   getAvailableStock: (productId: string, variantId: string) => number | null;
@@ -151,6 +152,10 @@ function normalizePersistedCartItem(item: Partial<CartItem>): CartItem | null {
 
 function itemKey(item: Pick<CartItem, "productId" | "variantId">) {
   return `${item.productId}:${item.variantId}`;
+}
+
+export function getCartPricingScope(mode: CartMode, userId: string | null): string {
+  return `${mode}:${userId ?? ""}`;
 }
 
 function getPricingKey(items: CartItem[], promoCode: string | null): string {
@@ -224,7 +229,7 @@ function accountItemsToCartItems(accountItems: AccountCartItem[], currentItems: 
 function applyAccountCartResponse(response: AccountCartResponse) {
   useCartStore.setState((state) => ({
     items: accountItemsToCartItems(response.data.items, state.items),
-    pricing: null,
+    pricing: response.data.items.length === 0 ? null : state.pricing,
     pricingError: null,
     isPricingLoading: false,
     isAccountCartSyncing: false,
@@ -308,6 +313,7 @@ export const useCartStore = create<CartState>()(
       cartNoticePending: false,
       promoCode: null,
       promoDiscountPercent: 0,
+      pricingScope: null,
       pricing: null,
       pricingError: null,
       isPricingLoading: false,
@@ -352,7 +358,6 @@ export const useCartStore = create<CartState>()(
           if (!existing) {
             return {
               items: [...state.items, timestampedItem],
-              pricing: null,
               cartNotice: message,
               cartNoticeKey: state.cartNoticeKey + 1,
               cartNoticePending: true
@@ -369,7 +374,6 @@ export const useCartStore = create<CartState>()(
                   }
                 : cartItem
             ),
-            pricing: null,
             cartNotice: message,
             cartNoticeKey: state.cartNoticeKey + 1,
             cartNoticePending: true
@@ -396,7 +400,7 @@ export const useCartStore = create<CartState>()(
             pricingError: null,
             promoCode: isEmpty ? null : state.promoCode,
             promoDiscountPercent: isEmpty ? 0 : state.promoDiscountPercent,
-            pricing: null
+            pricing: isEmpty ? null : state.pricing
           };
         });
 
@@ -442,8 +446,7 @@ export const useCartStore = create<CartState>()(
                 : null,
             cartNoticeKey: hitStockLimit || isIncrease ? state.cartNoticeKey + 1 : state.cartNoticeKey,
             cartNoticePending: hitStockLimit || isIncrease,
-            pricingError: null,
-            pricing: null
+            pricingError: null
           };
         });
 
@@ -489,8 +492,7 @@ export const useCartStore = create<CartState>()(
             promoCode: normalizedCode,
             promoDiscountPercent:
               response.data.discountType === "PERCENT" ? response.data.discountValue : 0,
-            pricingError: null,
-            pricing: null
+            pricingError: null
           });
           await get().syncPricing();
           return { ok: true, message: response.data.message };
@@ -505,8 +507,7 @@ export const useCartStore = create<CartState>()(
         set({
           promoCode: null,
           promoDiscountPercent: 0,
-          pricingError: null,
-          pricing: null
+          pricingError: null
         });
         await get().syncPricing();
       },
@@ -519,6 +520,9 @@ export const useCartStore = create<CartState>()(
         }));
 
         if (payloadItems.length === 0) {
+          syncPricingRequestId += 1;
+          inFlightPricingKey = null;
+          inFlightPricingPromise = null;
           set({
             pricing: null,
             pricingError: null,
@@ -529,8 +533,9 @@ export const useCartStore = create<CartState>()(
           return;
         }
 
-        const pricingKey = getPricingKey(state.items, state.promoCode);
-        if (pricingMatchesCart(state.pricing, state.items, state.promoCode)) {
+        const pricingScope = getCartPricingScope(state.mode, state.accountCartUserId);
+        const pricingKey = `${pricingScope}:${getPricingKey(state.items, state.promoCode)}`;
+        if (state.pricingScope === pricingScope && pricingMatchesCart(state.pricing, state.items, state.promoCode)) {
           if (state.isPricingLoading) {
             set({ isPricingLoading: false });
           }
@@ -551,18 +556,29 @@ export const useCartStore = create<CartState>()(
               promoCode: state.promoCode ?? undefined
             });
 
-            if (requestId !== syncPricingRequestId) {
+            if (
+              requestId !== syncPricingRequestId ||
+              pricingKey !== `${getCartPricingScope(get().mode, get().accountCartUserId)}:${getPricingKey(get().items, get().promoCode)}` ||
+              state.mode !== get().mode ||
+              state.accountCartUserId !== get().accountCartUserId
+            ) {
               return;
             }
 
             set({
               pricing: response.data,
+              pricingScope,
               promoCode: response.data.summary.promoCode,
               pricingError: null,
               isPricingLoading: false
             });
           } catch (error) {
-            if (requestId !== syncPricingRequestId) {
+            if (
+              requestId !== syncPricingRequestId ||
+              pricingKey !== `${getCartPricingScope(get().mode, get().accountCartUserId)}:${getPricingKey(get().items, get().promoCode)}` ||
+              state.mode !== get().mode ||
+              state.accountCartUserId !== get().accountCartUserId
+            ) {
               return;
             }
 
@@ -574,6 +590,7 @@ export const useCartStore = create<CartState>()(
                 });
               }
               set({
+                pricing: null,
                 pricingError: error.message,
                 isPricingLoading: false
               });
@@ -581,11 +598,12 @@ export const useCartStore = create<CartState>()(
             }
 
             set({
+              pricing: null,
               pricingError: "Unable to refresh cart pricing right now.",
               isPricingLoading: false
             });
           } finally {
-            if (inFlightPricingKey === pricingKey) {
+            if (requestId === syncPricingRequestId && inFlightPricingKey === pricingKey) {
               inFlightPricingKey = null;
               inFlightPricingPromise = null;
             }
@@ -619,7 +637,7 @@ export const useCartStore = create<CartState>()(
             accountCartUserId: userId,
             pendingAccountMergeId: null,
             items: accountItemsToCartItems(response.data.items, current.items),
-            pricing: null,
+            pricing: response.data.items.length === 0 ? null : current.pricing,
             pricingError: null,
             isPricingLoading: false,
             isAccountCartSyncing: false,
@@ -634,19 +652,23 @@ export const useCartStore = create<CartState>()(
         }
       },
       switchToGuestCart: () =>
-        set({
-          mode: "guest",
-          accountCartUserId: null,
-          pendingAccountMergeId: null,
-          isAccountCartSyncing: false,
-          items: [],
-          promoCode: null,
-          promoDiscountPercent: 0,
-          pricing: null,
-          pricingError: null,
-          isPricingLoading: false,
-          cartNotice: null,
-          cartNoticePending: false
+        set((state) => {
+          const preserveGuestCart = state.mode === "guest";
+
+          return {
+            mode: "guest",
+            accountCartUserId: null,
+            pendingAccountMergeId: null,
+            isAccountCartSyncing: false,
+            items: preserveGuestCart ? state.items : [],
+            promoCode: preserveGuestCart ? state.promoCode : null,
+            promoDiscountPercent: preserveGuestCart ? state.promoDiscountPercent : 0,
+            pricing: preserveGuestCart ? state.pricing : null,
+            pricingError: null,
+            isPricingLoading: false,
+            cartNotice: null,
+            cartNoticePending: false
+          };
         }),
       pushCartNotice: (message) =>
         set((state) => ({

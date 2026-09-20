@@ -1,9 +1,11 @@
 import { randomBytes } from "crypto";
+import type { Prisma } from "@prisma/client";
 import { env } from "../../config/env";
 import type { AuthenticatedUser } from "../../middleware/auth.middleware";
 import { prisma } from "../../prisma/prisma.service";
 import { sha256 } from "../../utils/hash";
 import { HttpError } from "../../utils/http-error";
+import { invalidateProductsListCache } from "../products/products.service";
 import type {
   CreateReviewRequest,
   CreateReviewResponse,
@@ -194,11 +196,16 @@ async function enforceReviewFrequencyLimit(params: {
   }
 }
 
-async function recomputeProductRating(productId: string): Promise<void> {
-  const aggregate = await prisma.review.aggregate({
+async function recomputeProductRating(
+  tx: Prisma.TransactionClient,
+  productId: string
+): Promise<void> {
+  const aggregate = await tx.review.aggregate({
     where: {
       productId,
-      isApproved: true
+      verifiedRatingKey: {
+        not: null
+      }
     },
     _avg: {
       rating: true
@@ -208,18 +215,19 @@ async function recomputeProductRating(productId: string): Promise<void> {
     }
   });
 
-  const nextRating = aggregate._avg.rating ?? 0;
-  const nextCount = aggregate._count.rating ?? 0;
-
-  await prisma.product.update({
+  await tx.product.update({
     where: {
       id: productId
     },
     data: {
-      rating: nextRating,
-      reviewCount: nextCount
+      rating: aggregate._avg.rating ?? 0,
+      reviewCount: aggregate._count.rating ?? 0
     }
   });
+}
+
+function getVerifiedRatingKey(userId: string, productId: string): string {
+  return userId + ":" + productId;
 }
 
 async function resolveDeliveredOrderItemForVerifiedReview(params: {
@@ -297,7 +305,8 @@ export async function createReview(params: {
       subject: payload.subject.trim(),
       body: payload.body.trim(),
       productId: normalizedProductId,
-      isApproved: false
+      isApproved: false,
+      textStatus: "PENDING"
     },
     select: {
       id: true
@@ -323,40 +332,54 @@ export async function createVerifiedReviewRating(params: {
     userId: user.id,
     payload
   });
+  const verifiedRatingKey = getVerifiedRatingKey(user.id, target.productId);
 
-  const result = await prisma.review.upsert({
-    where: {
-      orderItemId: target.orderItemId
-    },
-    create: {
-      userId: user.id,
-      orderId: target.orderId,
-      orderItemId: target.orderItemId,
-      productId: target.productId,
-      name: snapshotName(user),
-      email: user.email.toLowerCase(),
-      rating: payload.rating,
-      subject: "Verified purchase rating",
-      body: `Rated ${payload.rating} star${payload.rating > 1 ? "s" : ""} from delivered order.`,
-      isVerifiedPurchase: true,
-      isApproved: true
-    },
-    update: {
-      rating: payload.rating,
-      isApproved: true,
-      isVerifiedPurchase: true
-    },
-    select: {
-      id: true
-    }
+  const result = await prisma.$transaction(async (tx) => {
+    // Serialize ratings for this product before calculating its shared aggregate.
+    await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "id" = ${target.productId} FOR UPDATE`;
+
+    const review = await tx.review.upsert({
+      where: {
+        verifiedRatingKey
+      },
+      create: {
+        userId: user.id,
+        orderId: target.orderId,
+        orderItemId: target.orderItemId,
+        productId: target.productId,
+        name: snapshotName(user),
+        email: user.email.toLowerCase(),
+        rating: payload.rating,
+        subject: null,
+        body: "",
+        isVerifiedPurchase: true,
+        isApproved: false,
+        verifiedRatingKey,
+        textStatus: "NONE"
+      },
+      update: {
+        orderId: target.orderId,
+        orderItemId: target.orderItemId,
+        rating: payload.rating,
+        name: snapshotName(user),
+        email: user.email.toLowerCase(),
+        isVerifiedPurchase: true
+      },
+      select: {
+        id: true
+      }
+    });
+
+    await recomputeProductRating(tx, target.productId);
+    return review;
   });
 
-  await recomputeProductRating(payload.productId);
+  invalidateProductsListCache();
 
   return {
     data: {
       reviewId: result.id,
-      message: "Rating saved. You can add optional written feedback next."
+      message: "Rating saved. Optional written feedback can be submitted for approval."
     }
   };
 }
@@ -369,11 +392,13 @@ export async function updateVerifiedReviewText(params: {
     where: {
       id: params.payload.reviewId,
       userId: params.user.id,
-      isVerifiedPurchase: true
+      isVerifiedPurchase: true,
+      verifiedRatingKey: {
+        not: null
+      }
     },
     select: {
-      id: true,
-      productId: true
+      id: true
     }
   });
 
@@ -391,18 +416,15 @@ export async function updateVerifiedReviewText(params: {
     data: {
       ...(subject !== undefined && subject.length > 0 ? { subject } : {}),
       ...(body !== undefined && body.length > 0 ? { body } : {}),
-      isApproved: true
+      isApproved: false,
+      textStatus: "PENDING"
     }
   });
-
-  if (review.productId) {
-    await recomputeProductRating(review.productId);
-  }
 
   return {
     data: {
       reviewId: review.id,
-      message: "Review updated. Thank you for your feedback."
+      message: "Written review submitted for approval. Your star rating remains live."
     }
   };
 }
@@ -432,43 +454,55 @@ export async function getVerifiedReviewPrompt(user: AuthenticatedUser): Promise<
     take: 10
   });
 
-  if (deliveredOrders.length === 0) {
-    return { data: null };
-  }
-
-  const orderItemIds = deliveredOrders.flatMap((order) => order.items.map((item) => item.id));
-  const existingRatings = await prisma.review.findMany({
-    where: {
-      userId: user.id,
-      isVerifiedPurchase: true,
-      orderItemId: {
-        in: orderItemIds
-      }
-    },
-    select: {
-      orderItemId: true
-    }
-  });
-  const ratedOrderItemIds = new Set(existingRatings.map((item) => item.orderItemId).filter(Boolean) as string[]);
+  const candidates: Array<{
+    productId: string;
+    productName: string;
+    productSlug: string;
+    productImage: string;
+    orderId: string;
+    orderItemId: string;
+  }> = [];
+  const seenProductIds = new Set<string>();
 
   for (const order of deliveredOrders) {
     for (const item of order.items) {
-      if (!ratedOrderItemIds.has(item.id)) {
-        return {
-          data: {
-            productId: item.productId,
-            productName: item.name,
-            productSlug: item.slug,
-            productImage: item.image,
-            orderId: order.id,
-            orderItemId: item.id
-          }
-        };
-      }
+      if (seenProductIds.has(item.productId)) continue;
+      seenProductIds.add(item.productId);
+      candidates.push({
+        productId: item.productId,
+        productName: item.name,
+        productSlug: item.slug,
+        productImage: item.image,
+        orderId: order.id,
+        orderItemId: item.id
+      });
     }
   }
 
-  return { data: null };
+  if (candidates.length === 0) {
+    return { data: null };
+  }
+
+  const existingRatings = await prisma.review.findMany({
+    where: {
+      userId: user.id,
+      productId: {
+        in: candidates.map((item) => item.productId)
+      },
+      verifiedRatingKey: {
+        not: null
+      }
+    },
+    select: {
+      productId: true
+    }
+  });
+  const ratedProductIds = new Set(existingRatings.map((item) => item.productId).filter(Boolean) as string[]);
+  const prompt = candidates.find((item) => !ratedProductIds.has(item.productId));
+
+  return {
+    data: prompt ?? null
+  };
 }
 
 export async function createVerifiedReviewFromEmailLink(params: {
@@ -503,7 +537,7 @@ export async function createVerifiedReviewFromEmailLink(params: {
   if (tokenRecord.usedAt) {
     const existing = await prisma.review.findUnique({
       where: {
-        orderItemId: tokenRecord.orderItemId
+        verifiedRatingKey: getVerifiedRatingKey(tokenRecord.userId, tokenRecord.productId)
       },
       select: {
         id: true
@@ -595,8 +629,8 @@ export async function updateVerifiedReviewTextFromEmailLink(params: {
       tokenHash
     },
     select: {
-      id: true,
-      orderItemId: true,
+      userId: true,
+      productId: true,
       expiresAt: true
     }
   });
@@ -608,12 +642,15 @@ export async function updateVerifiedReviewTextFromEmailLink(params: {
   const review = await prisma.review.findFirst({
     where: {
       id: params.reviewId,
-      orderItemId: tokenRecord.orderItemId,
-      isVerifiedPurchase: true
+      userId: tokenRecord.userId,
+      productId: tokenRecord.productId,
+      isVerifiedPurchase: true,
+      verifiedRatingKey: {
+        not: null
+      }
     },
     select: {
-      id: true,
-      productId: true
+      id: true
     }
   });
 
@@ -631,18 +668,15 @@ export async function updateVerifiedReviewTextFromEmailLink(params: {
     data: {
       ...(subject !== undefined && subject.length > 0 ? { subject } : {}),
       ...(body !== undefined && body.length > 0 ? { body } : {}),
-      isApproved: true
+      isApproved: false,
+      textStatus: "PENDING"
     }
   });
-
-  if (review.productId) {
-    await recomputeProductRating(review.productId);
-  }
 
   return {
     data: {
       reviewId: review.id,
-      message: "Review updated. Thank you for your feedback."
+      message: "Written review submitted for approval. Your star rating remains live."
     }
   };
 }
@@ -672,36 +706,47 @@ export async function sendDeliveredOrderReviewRequestEmails(orderId: string): Pr
     return;
   }
 
-  for (const item of order.items) {
-    const existingReview = await prisma.review.findFirst({
-      where: {
-        orderItemId: item.id,
-        userId: order.userId
-      },
-      select: {
-        id: true
-      }
-    });
-
-    if (existingReview) {
-      continue;
-    }
-
-    const existingToken = await prisma.reviewRequestToken.findFirst({
+  const uniqueItems = order.items.filter(
+    (item, index, items) => items.findIndex((candidate) => candidate.productId === item.productId) === index
+  );
+  const productIds = uniqueItems.map((item) => item.productId);
+  const now = new Date();
+  const [existingRatings, existingTokens] = await Promise.all([
+    prisma.review.findMany({
       where: {
         userId: order.userId,
-        orderItemId: item.id,
-        usedAt: null,
-        expiresAt: {
-          gt: new Date()
+        productId: {
+          in: productIds
+        },
+        verifiedRatingKey: {
+          not: null
         }
       },
       select: {
-        id: true
+        productId: true
       }
-    });
+    }),
+    prisma.reviewRequestToken.findMany({
+      where: {
+        userId: order.userId,
+        productId: {
+          in: productIds
+        },
+        usedAt: null,
+        expiresAt: {
+          gt: now
+        }
+      },
+      select: {
+        productId: true
+      }
+    })
+  ]);
+  const ratedProductIds = new Set(existingRatings.map((review) => review.productId).filter(Boolean) as string[]);
+  const tokenProductIds = new Set(existingTokens.map((token) => token.productId));
 
-    if (existingToken) {
+  for (const item of uniqueItems) {
+    if (ratedProductIds.has(item.productId) || tokenProductIds.has(item.productId)) {
       continue;
     }
 
@@ -757,7 +802,19 @@ export async function sendDeliveredOrderReviewRequestEmails(orderId: string): Pr
 
 export async function listApprovedReviews(query: ListReviewsQuery): Promise<ListReviewsResponse> {
   const where = {
-    isApproved: true,
+    OR: [
+      {
+        isVerifiedPurchase: false,
+        isApproved: true
+      },
+      {
+        verifiedRatingKey: {
+          not: null
+        },
+        textStatus: "APPROVED" as const,
+        isApproved: true
+      }
+    ],
     ...(query.productId ? { productId: query.productId } : {})
   };
 

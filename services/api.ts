@@ -23,6 +23,13 @@ type ApiErrorPayload = {
   };
 };
 
+type AuthRefreshResponse = {
+  data: {
+    accessToken: string;
+    user: unknown;
+  };
+};
+
 export class ApiError extends Error {
   public readonly status: number;
   public readonly code: string;
@@ -38,7 +45,7 @@ export class ApiError extends Error {
 }
 
 let accessToken: string | null = null;
-let refreshPromise: Promise<void> | null = null;
+let refreshPromise: Promise<AuthRefreshResponse> | null = null;
 let csrfToken: string | null = null;
 let authInvalidationHandler: (() => void) | null = null;
 
@@ -91,10 +98,6 @@ function resolveCsrfTokenFromCookies(): string | null {
 }
 
 function getCsrfTokenForRequest(): string | null {
-  if (csrfToken && csrfToken.trim().length > 0) {
-    return csrfToken;
-  }
-
   const fromCookie = resolveCsrfTokenFromCookies();
   if (fromCookie) {
     csrfToken = fromCookie;
@@ -106,6 +109,10 @@ function getCsrfTokenForRequest(): string | null {
   if (fromStorage) {
     csrfToken = fromStorage;
     return fromStorage;
+  }
+
+  if (csrfToken && csrfToken.trim().length > 0) {
+    return csrfToken;
   }
 
   return null;
@@ -238,23 +245,41 @@ function buildHeaders(params: {
   return headers;
 }
 
-async function refreshAccessToken(): Promise<void> {
+function isDefinitiveAuthFailure(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+}
+
+async function performRefreshRequest(): Promise<AuthRefreshResponse> {
+  const refresh = () =>
+    request<AuthRefreshResponse, undefined>("/auth/refresh", {
+      method: "POST",
+      retryOn401: false
+    });
+
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    return navigator.locks.request("auraville-auth-refresh", refresh);
+  }
+
+  return refresh();
+}
+
+async function refreshSession<TResponse>(): Promise<TResponse> {
   if (!refreshPromise) {
-    refreshPromise = (async () => {
-      const refreshed = await request<{ data: { accessToken: string } }, undefined>("/auth/refresh", {
-        method: "POST",
-        retryOn401: false
-      });
-      setAccessToken(refreshed.data.accessToken);
-    })()
+    refreshPromise = performRefreshRequest()
+      .then((refreshed) => {
+        setAccessToken(refreshed.data.accessToken);
+        return refreshed;
+      })
       .catch((error) => {
-        setAccessToken(null);
-        clearCsrfToken();
-        if (authInvalidationHandler) {
-          try {
-            authInvalidationHandler();
-          } catch {
-            // Keep auth failure handling non-fatal.
+        if (isDefinitiveAuthFailure(error)) {
+          setAccessToken(null);
+          clearCsrfToken();
+          if (authInvalidationHandler) {
+            try {
+              authInvalidationHandler();
+            } catch {
+              // Keep auth failure handling non-fatal.
+            }
           }
         }
         throw error;
@@ -264,7 +289,11 @@ async function refreshAccessToken(): Promise<void> {
       });
   }
 
-  await refreshPromise;
+  return (await refreshPromise) as TResponse;
+}
+
+async function refreshAccessToken(): Promise<void> {
+  await refreshSession<AuthRefreshResponse>();
 }
 
 export async function request<TResponse, TBody = undefined>(
@@ -287,11 +316,15 @@ export async function request<TResponse, TBody = undefined>(
     });
   };
 
+  const requestedAccessToken = authToken ?? accessToken;
   let response = await makeRequest();
   syncCsrfTokenFromResponse(response);
 
   if (response.status === 401 && retryOn401 && path !== "/auth/refresh") {
-    await refreshAccessToken();
+    // A slower 401 may belong to the token another request already refreshed.
+    if (!accessToken || accessToken === requestedAccessToken || authToken) {
+      await refreshAccessToken();
+    }
     response = await makeRequest();
     syncCsrfTokenFromResponse(response);
   }
@@ -455,11 +488,7 @@ export const commerceApi = {
         body: payload,
         retryOn401: false
       }),
-    refresh: <TResponse>() =>
-      request<TResponse>("/auth/refresh", {
-        method: "POST",
-        retryOn401: false
-      }),
+    refresh: <TResponse>() => refreshSession<TResponse>(),
     logout: <TResponse>() =>
       request<TResponse>("/auth/logout", {
         method: "POST",

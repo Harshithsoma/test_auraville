@@ -1,0 +1,25 @@
+{
+  "results": [
+    "authenticated auth redirect: PASS",
+    "checkout email and authenticated reload: PASS",
+    "rating /products: PASS",
+    "rating /: PASS",
+    "rating /best-selling: PASS",
+    "rating /product/palmyra-sprout-health-mix: PASS",
+    "rating /search?search=health: PASS",
+    "customer responsive 375: PASS",
+    "customer responsive 430: PASS",
+    "customer responsive 768: PASS",
+    "customer responsive 1280: PASS",
+    "customer responsive 1440: PASS",
+    "guest auth route: PASS",
+    "cart quantity DOM stability/progress: PASS",
+    "guest cart persistence: PASS",
+    "admin responsive 375: PASS",
+    "admin responsive 430: PASS",
+    "admin responsive 768: PASS",
+    "admin responsive 1280: PASS",
+    "admin responsive 1440: PASS"
+  ],
+  "pageErrors": []
+}

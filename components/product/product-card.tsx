@@ -7,6 +7,7 @@ import type { Product } from "@/types/product";
 import { PriceWithCompare } from "@/components/ui/price";
 import { RatingStars } from "@/components/ui/rating-stars";
 import { useCartStore } from "@/stores/cart-store";
+import { useCartStock } from "@/hooks/use-cart-stock";
 import {
   getVariantCompareAtPrice,
   selectCardDisplayVariant,
@@ -34,7 +35,7 @@ export function ProductCard({
   const openDrawer = useCartStore((state) => state.openDrawer);
   const updateQuantity = useCartStore((state) => state.updateQuantity);
   const removeItem = useCartStore((state) => state.removeItem);
-  const getAvailableStock = useCartStore((state) => state.getAvailableStock);
+  const getAvailableStock = useCartStock();
   const pushCartNotice = useCartStore((state) => state.pushCartNotice);
   const sortedVariants = useMemo(() => sortVariantsLogically(product.variants), [product.variants]);
   const initialSelection =
@@ -148,11 +149,9 @@ export function ProductCard({
 
         <div className="mt-1.5 flex min-h-5 items-center justify-between gap-2 text-[11px] text-[var(--muted)] sm:mt-2 sm:text-xs">
           <span className="line-clamp-1 min-w-0">{hasMultipleVariants ? "Pack size" : variant?.label ?? "Pack"}</span>
-          {product.reviewCount > 0 ? (
-            <div className="shrink-0 origin-right scale-[0.86] sm:scale-90">
-              <RatingStars rating={product.rating} reviewCount={product.reviewCount} />
-            </div>
-          ) : null}
+          <div className="shrink-0 origin-right scale-[0.86] sm:scale-90">
+            <RatingStars rating={product.rating} reviewCount={product.reviewCount} />
+          </div>
         </div>
 
         <div className="min-h-11 md:min-h-[61px] lg:min-h-[49px]">

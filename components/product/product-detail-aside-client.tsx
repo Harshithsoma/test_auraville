@@ -103,14 +103,12 @@ export function ProductDetailAsideClient({ product }: { product: Product }) {
           </div>
         ) : null}
 
-        {product.reviewCount > 0 ? (
-          <section className="rounded-xl border border-[var(--line)] bg-white p-4 lg:hidden" aria-label="Product rating">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--muted)]">Customer rating</h2>
-            <div className="mt-2.5">
-              <RatingStars rating={product.rating} reviewCount={product.reviewCount} />
-            </div>
-          </section>
-        ) : null}
+        <section className="rounded-xl border border-[var(--line)] bg-white p-4 lg:hidden" aria-label="Product rating">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-[var(--muted)]">Customer rating</h2>
+          <div className="mt-2.5">
+            <RatingStars rating={product.rating} reviewCount={product.reviewCount} />
+          </div>
+        </section>
 
         {productAvailabilityState === "coming-soon" ? (
           <p className="rounded-xl border border-[var(--line)] bg-white p-4 text-sm text-[var(--muted)] lg:mt-4 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0">

@@ -15,6 +15,10 @@ type AdminReview = {
   subject: string | null;
   body: string;
   isApproved: boolean;
+  reviewType: "GENERAL_TESTIMONIAL" | "VERIFIED_PRODUCT";
+  moderationStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
+  product: { id: string; name: string } | null;
+  verifiedPurchase: { orderId: string | null; variantLabel: string | null } | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -36,7 +40,8 @@ type ApproveReviewResponse = {
 type DeleteReviewResponse = {
   data: {
     id: string;
-    deleted: true;
+    deleted: boolean;
+    textRejected: boolean;
   };
 };
 
@@ -129,24 +134,29 @@ export function AdminReviewsClient() {
     }
   }
 
-  async function deleteReview(reviewId: string) {
-    if (!window.confirm("Delete this review permanently?")) {
+  async function deleteReview(review: AdminReview) {
+    const isVerified = review.reviewType === "VERIFIED_PRODUCT";
+    const prompt = isVerified
+      ? "Reject this written review? The verified star rating will remain."
+      : "Delete this general testimonial permanently?";
+
+    if (!window.confirm(prompt)) {
       return;
     }
 
-    setBusyReviewId(reviewId);
+    setBusyReviewId(review.id);
     setActionError(null);
     setMessage(null);
 
     try {
-      await commerceApi.admin.reviews.delete<DeleteReviewResponse>(reviewId);
+      const response = await commerceApi.admin.reviews.delete<DeleteReviewResponse>(review.id);
       await loadReviews();
-      setMessage("Review deleted.");
+      setMessage(response.data.textRejected ? "Written review rejected; star rating preserved." : "Review deleted.");
     } catch (error) {
       if (error instanceof ApiError) {
         setActionError(error.message);
       } else {
-        setActionError("Unable to delete review.");
+        setActionError(isVerified ? "Unable to reject written review." : "Unable to delete review.");
       }
     } finally {
       setBusyReviewId(null);
@@ -159,7 +169,7 @@ export function AdminReviewsClient() {
         <div>
           <p className="text-sm font-semibold uppercase text-[var(--coral)]">Admin</p>
           <h1 className="mt-2 text-3xl font-semibold">Reviews</h1>
-          <p className="mt-2 text-sm text-[var(--muted)]">Moderate submitted reviews and control approval state.</p>
+          <p className="mt-2 text-sm text-[var(--muted)]">Moderate testimonials and optional text from verified product ratings.</p>
         </div>
         <Button type="button" variant="secondary" onClick={() => void loadReviews()}>
           Refresh
@@ -243,104 +253,154 @@ export function AdminReviewsClient() {
       ) : (
         <>
           <div className="mt-4 hidden overflow-x-auto rounded-lg border border-[var(--line)] xl:block">
-            <table className="min-w-full text-sm">
+            <table className="w-full min-w-[1180px] table-fixed text-sm">
+              <colgroup>
+                <col className="w-[6%]" />
+                <col className="w-[16%]" />
+                <col className="w-[12%]" />
+                <col className="w-[19%]" />
+                <col className="w-[15%]" />
+                <col className="w-[9%]" />
+                <col className="w-[9%]" />
+                <col className="w-[14%]" />
+              </colgroup>
               <thead className="bg-[var(--mint)] text-left text-xs uppercase tracking-wide text-[var(--muted)]">
                 <tr>
                   <th className="px-3 py-3">Rating</th>
+                  <th className="px-3 py-3">Type / Product</th>
                   <th className="px-3 py-3">Subject</th>
-                  <th className="px-3 py-3">Body</th>
-                  <th className="px-3 py-3">User / Email</th>
-                  <th className="px-3 py-3">Product Id</th>
-                  <th className="px-3 py-3">Approved</th>
+                  <th className="px-3 py-3">Review text</th>
+                  <th className="px-3 py-3">Customer</th>
+                  <th className="px-3 py-3">Moderation</th>
                   <th className="px-3 py-3">Created</th>
                   <th className="px-3 py-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {reviews.map((review) => (
-                  <tr className="border-t border-[var(--line)]" key={review.id}>
-                    <td className="px-3 py-3">{review.rating}</td>
-                    <td className="px-3 py-3">{review.subject ?? "-"}</td>
-                    <td className="max-w-[360px] px-3 py-3">
-                      <p className="line-clamp-3">{review.body}</p>
-                    </td>
-                    <td className="px-3 py-3 text-xs">
-                      <p>{review.name}</p>
-                      <p>{review.email ?? "-"}</p>
-                    </td>
-                    <td className="px-3 py-3 text-xs">{review.productId ?? "general"}</td>
-                    <td className="px-3 py-3">
-                      <span
-                        className={`rounded px-2 py-1 text-[11px] font-semibold ${
-                          review.isApproved ? "bg-[var(--mint)] text-[var(--leaf-deep)]" : "bg-[#fff3f2] text-[var(--coral)]"
-                        }`}
+                {reviews.map((review) => {
+                  const isVerified = review.reviewType === "VERIFIED_PRODUCT";
+                  const canApprove = review.moderationStatus === "PENDING";
+                  const canRejectText =
+                    isVerified && review.moderationStatus !== "NONE" && review.moderationStatus !== "REJECTED";
+
+                  return (
+                    <tr className="border-t border-[var(--line)]" key={review.id}>
+                      <td className="px-3 py-3 align-top font-semibold">{review.rating}/5</td>
+                      <td className="break-words px-3 py-3 align-top text-xs">
+                        <p className="font-semibold">
+                          {isVerified ? "Verified product" : "General testimonial"}
+                        </p>
+                        <p className="mt-1">{review.product?.name ?? "Site-wide"}</p>
+                        {review.verifiedPurchase ? (
+                          <p className="mt-1 text-[var(--muted)]">
+                            {review.verifiedPurchase.variantLabel ?? "Variant unavailable"}
+                            {review.verifiedPurchase.orderId
+                              ? ` · Order ${review.verifiedPurchase.orderId}`
+                              : ""}
+                          </p>
+                        ) : null}
+                      </td>
+                      <td
+                        className="break-words px-3 py-3 align-top leading-5"
+                        title={review.subject ?? undefined}
                       >
-                        {review.isApproved ? "Approved" : "Pending"}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 text-xs">{formatDate(review.createdAt)}</td>
-                    <td className="px-3 py-3">
-                      <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          disabled={busyReviewId === review.id || review.isApproved}
-                          onClick={() => void approveReview(review.id)}
+                        {review.subject ?? "No written review"}
+                      </td>
+                      <td className="px-3 py-3 align-top">
+                        <p className="line-clamp-3">{review.body || "Rating only"}</p>
+                      </td>
+                      <td className="break-words px-3 py-3 align-top text-xs">
+                        <p>{review.name}</p>
+                        <p className="break-all">{review.email ?? "-"}</p>
+                      </td>
+                      <td className="px-3 py-3">
+                        <span
+                          className={`rounded px-2 py-1 text-[11px] font-semibold ${review.moderationStatus === "APPROVED" ? "bg-[var(--mint)] text-[var(--leaf-deep)]" : "bg-[#fff3f2] text-[var(--coral)]"}`}
                         >
-                          Approve
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="destructive"
-                          disabled={busyReviewId === review.id}
-                          onClick={() => void deleteReview(review.id)}
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          {review.moderationStatus}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-xs">{formatDate(review.createdAt)}</td>
+                      <td className="px-3 py-3">
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={busyReviewId === review.id || !canApprove}
+                            onClick={() => void approveReview(review.id)}
+                          >
+                            Approve
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            disabled={busyReviewId === review.id || (isVerified && !canRejectText)}
+                            onClick={() => void deleteReview(review)}
+                          >
+                            {isVerified ? "Reject text" : "Delete"}
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           <div className="mt-4 grid gap-3 xl:hidden">
-            {reviews.map((review) => (
-              <article className="rounded-lg border border-[var(--line)] bg-white p-4" key={review.id}>
-                <p className="text-sm font-semibold">
-                  {review.rating}/5 • {review.subject ?? "No subject"}
-                </p>
-                <p className="mt-2 text-sm">{review.body}</p>
-                <p className="mt-2 text-xs text-[var(--muted)]">
-                  {review.name} ({review.email ?? "-"})
-                </p>
-                <p className="text-xs text-[var(--muted)]">
-                  {review.productId ?? "general"} | status: {review.isApproved ? "Approved" : "Pending"}
-                </p>
-                <p className="text-xs text-[var(--muted)]">{formatDate(review.createdAt)}</p>
-                <div className="mt-3 flex gap-2">
-                  <Button
-                    className="flex-1"
-                    type="button"
-                    variant="secondary"
-                    disabled={busyReviewId === review.id || review.isApproved}
-                    onClick={() => void approveReview(review.id)}
-                  >
-                    Approve
-                  </Button>
-                  <Button
-                    className="flex-1"
-                    type="button"
-                    variant="destructive"
-                    disabled={busyReviewId === review.id}
-                    onClick={() => void deleteReview(review.id)}
-                  >
-                    Delete
-                  </Button>
-                </div>
-              </article>
-            ))}
+            {reviews.map((review) => {
+              const isVerified = review.reviewType === "VERIFIED_PRODUCT";
+              const canApprove = review.moderationStatus === "PENDING";
+              const canRejectText =
+                isVerified && review.moderationStatus !== "NONE" && review.moderationStatus !== "REJECTED";
+
+              return (
+                <article className="rounded-lg border border-[var(--line)] bg-white p-4" key={review.id}>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <p className="text-sm font-semibold">
+                      {review.rating}/5 · {isVerified ? "Verified product" : "General testimonial"}
+                    </p>
+                    <span className="rounded bg-[var(--mint)] px-2 py-1 text-[10px] font-semibold uppercase text-[var(--leaf-deep)]">
+                      {review.moderationStatus}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-sm font-semibold">{review.product?.name ?? "Site-wide"}</p>
+                  {review.verifiedPurchase ? (
+                    <p className="text-xs text-[var(--muted)]">
+                      {review.verifiedPurchase.variantLabel ?? "Variant unavailable"}
+                      {review.verifiedPurchase.orderId ? ` · Order ${review.verifiedPurchase.orderId}` : ""}
+                    </p>
+                  ) : null}
+                  <p className="mt-2 break-words text-sm font-medium">{review.subject ?? "No written review"}</p>
+                  <p className="mt-1 break-words text-sm">{review.body || "Rating only"}</p>
+                  <p className="mt-2 break-words text-xs text-[var(--muted)]">
+                    {review.name} ({review.email ?? "-"})
+                  </p>
+                  <p className="text-xs text-[var(--muted)]">{formatDate(review.createdAt)}</p>
+                  <div className="mt-3 flex gap-2">
+                    <Button
+                      className="flex-1"
+                      type="button"
+                      variant="secondary"
+                      disabled={busyReviewId === review.id || !canApprove}
+                      onClick={() => void approveReview(review.id)}
+                    >
+                      Approve
+                    </Button>
+                    <Button
+                      className="flex-1"
+                      type="button"
+                      variant="destructive"
+                      disabled={busyReviewId === review.id || (isVerified && !canRejectText)}
+                      onClick={() => void deleteReview(review)}
+                    >
+                      {isVerified ? "Reject text" : "Delete"}
+                    </Button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
 
           <div className="mt-4 flex items-center justify-between text-sm">

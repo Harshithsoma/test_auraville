@@ -5,6 +5,12 @@ import { ApiError, commerceApi } from "@/services/api";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { formatPrice } from "@/components/ui/price";
+import {
+  deriveOrderDisplayState,
+  getPaymentStatusLabel,
+  type OrderFulfillmentStage,
+  type OrderPaymentStatus
+} from "@/lib/order-display-status";
 
 type OrderStatus =
   | "pending"
@@ -16,14 +22,7 @@ type OrderStatus =
   | "cancelled"
   | "payment_failed";
 
-type OrderFulfillmentStage =
-  | "order_placed"
-  | "processing"
-  | "shipped"
-  | "out_for_delivery"
-  | "delivered";
-
-type PaymentStatus = "created" | "paid" | "failed" | "refunded" | null;
+type PaymentStatus = OrderPaymentStatus | null;
 
 type AdminOrderSummary = {
   id: string;
@@ -126,20 +125,14 @@ const orderStatusLabels: Record<OrderStatus, string> = {
   payment_failed: "Payment Failed"
 };
 
-
-const fulfillmentStageLabels: Record<OrderFulfillmentStage, string> = {
-  order_placed: "Order Placed",
-  processing: "Processing",
-  shipped: "Shipped",
-  out_for_delivery: "Out for Delivery",
-  delivered: "Delivered"
-};
-
-function getCustomerTrackingLabel(order: Pick<AdminOrderDetail, "status" | "fulfillmentStage">): string {
-  if (order.status === "pending") return "Payment Pending";
-  if (order.status === "payment_failed") return "Payment Failed";
-  if (order.status === "cancelled") return "Cancelled";
-  return fulfillmentStageLabels[order.fulfillmentStage];
+function getAdminOrderDisplay(
+  order: Pick<AdminOrderSummary, "status" | "fulfillmentStage" | "payment">
+) {
+  return deriveOrderDisplayState({
+    orderStatus: order.status,
+    paymentStatus: order.payment.status,
+    fulfillmentStage: order.fulfillmentStage
+  });
 }
 
 const defaultFilters: Filters = {
@@ -431,14 +424,14 @@ export function AdminOrdersClient() {
                     <tr className="border-t border-[var(--line)]" key={order.id}>
                       <td className="px-3 py-3 font-semibold">{order.id}</td>
                       <td className="px-3 py-3">{orderStatusLabels[order.status]}</td>
-                      <td className="px-3 py-3">{fulfillmentStageLabels[order.fulfillmentStage]}</td>
+                      <td className="px-3 py-3">{getAdminOrderDisplay(order).label}</td>
                       <td className="px-3 py-3 text-xs">
                         <p>{order.customer.name}</p>
                         <p>{order.customer.email}</p>
                         <p>{order.customer.phone}</p>
                       </td>
                       <td className="px-3 py-3">{formatPrice(order.pricing.total)}</td>
-                      <td className="px-3 py-3">{order.payment.status ?? "-"}</td>
+                      <td className="px-3 py-3">{getPaymentStatusLabel(order.payment.status, order.status)}</td>
                       <td className="px-3 py-3 text-xs">{formatDate(order.createdAt)}</td>
                       <td className="px-3 py-3">
                         <Button
@@ -461,7 +454,8 @@ export function AdminOrdersClient() {
                 <article className="rounded-lg border border-[var(--line)] bg-white p-4" key={order.id}>
                   <p className="font-semibold">{order.id}</p>
                   <p className="mt-1 text-xs text-[var(--muted)]">
-                    {orderStatusLabels[order.status]} | {fulfillmentStageLabels[order.fulfillmentStage]} | {order.payment.status ?? "-"} | {formatDate(order.createdAt)}
+                    Order: {orderStatusLabels[order.status]} | Tracking: {getAdminOrderDisplay(order).label} | Payment:{" "}
+                    {getPaymentStatusLabel(order.payment.status, order.status)} | {formatDate(order.createdAt)}
                   </p>
                   <p className="mt-2 text-sm">
                     {order.customer.name} ({order.customer.email})
@@ -590,7 +584,9 @@ export function AdminOrdersClient() {
 
               <article className="rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4 text-sm">
                 <h3 className="font-semibold">Payment</h3>
-                <p className="mt-2">Status: {detail.payment.status ?? "-"}</p>
+                <p className="mt-2">
+                  Status: {getPaymentStatusLabel(detail.payment.status, detail.status)}
+                </p>
                 <p>Amount: {formatPaymentAmountRupees(detail.payment.amount)}</p>
                 <p>Currency: {detail.payment.currency ?? "-"}</p>
                 <p className="mt-1 text-xs text-[var(--muted)]">Razorpay Order: {detail.payment.razorpayOrderId ?? "-"}</p>
@@ -629,7 +625,7 @@ export function AdminOrdersClient() {
 
                 <div className="rounded-lg border border-[var(--line)] bg-[var(--mint)] p-3 text-sm text-[var(--muted)]">
                   <p className="font-semibold text-[var(--leaf-deep)]">Customer tracking shown to shopper</p>
-                  <p className="mt-1">{getCustomerTrackingLabel(detail)}</p>
+                  <p className="mt-1">{getAdminOrderDisplay(detail).label}</p>
                 </div>
               </div>
             </div>

@@ -43,30 +43,49 @@ type OrderSnapshotRecord = {
   payment: { status: PaymentStatusView } | null;
 };
 
+
+type VerifiedReviewRecord = {
+  id: string;
+  rating: number;
+  subject: string | null;
+  body: string;
+  textStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
+};
+
 function mapOrderItems(
   items: OrderItemRecord[],
-  reviewsByOrderItemId: Map<string, { id: string; rating: number; subject: string | null; body: string }>
+  reviewsByProductId: Map<string, VerifiedReviewRecord>,
+  isDelivered: boolean
 ): OrderItemView[] {
-  return items.map((item) => ({
-    id: item.id,
-    productId: item.productId,
-    slug: item.slug,
-    name: item.name,
-    image: item.image,
-    variantId: item.variantId,
-    variantLabel: item.variantLabel,
-    unitPrice: item.unitPrice,
-    quantity: item.quantity,
-    canRate: true,
-    verifiedReview: reviewsByOrderItemId.has(item.id)
-      ? {
-          reviewId: reviewsByOrderItemId.get(item.id)!.id,
-          rating: reviewsByOrderItemId.get(item.id)!.rating,
-          subject: reviewsByOrderItemId.get(item.id)!.subject,
-          body: reviewsByOrderItemId.get(item.id)!.body
-        }
-      : null
-  }));
+  const ratingOpportunityProducts = new Set<string>();
+
+  return items.map((item) => {
+    const isFirstProductOccurrence = !ratingOpportunityProducts.has(item.productId);
+    ratingOpportunityProducts.add(item.productId);
+    const review = reviewsByProductId.get(item.productId);
+
+    return {
+      id: item.id,
+      productId: item.productId,
+      slug: item.slug,
+      name: item.name,
+      image: item.image,
+      variantId: item.variantId,
+      variantLabel: item.variantLabel,
+      unitPrice: item.unitPrice,
+      quantity: item.quantity,
+      canRate: isDelivered && isFirstProductOccurrence,
+      verifiedReview: review
+        ? {
+            reviewId: review.id,
+            rating: review.rating,
+            subject: review.subject,
+            body: review.body,
+            textStatus: review.textStatus
+          }
+        : null
+    };
+  });
 }
 
 function mapOrderPricing(order: OrderSnapshotRecord): CustomerOrderPricingView {
@@ -170,39 +189,47 @@ export async function listUserOrders(params: {
     })
   ]);
 
-  const deliveredOrderItemIds = orders
-    .filter((order) => order.status === "delivered")
-    .flatMap((order) => order.items.map((item) => item.id));
+  const deliveredProductIds = Array.from(
+    new Set(
+      orders
+        .filter((order) => order.status === "delivered")
+        .flatMap((order) => order.items.map((item) => item.productId))
+    )
+  );
 
-  const verifiedReviews = deliveredOrderItemIds.length
+  const verifiedReviews = deliveredProductIds.length
     ? await prisma.review.findMany({
         where: {
           userId,
-          isVerifiedPurchase: true,
-          orderItemId: {
-            in: deliveredOrderItemIds
+          productId: {
+            in: deliveredProductIds
+          },
+          verifiedRatingKey: {
+            not: null
           }
         },
         select: {
           id: true,
-          orderItemId: true,
+          productId: true,
           rating: true,
           subject: true,
-          body: true
+          body: true,
+          textStatus: true
         }
       })
     : [];
 
-  const reviewsByOrderItemId = new Map(
+  const reviewsByProductId = new Map(
     verifiedReviews
-      .filter((review) => Boolean(review.orderItemId))
+      .filter((review) => Boolean(review.productId))
       .map((review) => [
-        review.orderItemId as string,
+        review.productId as string,
         {
           id: review.id,
           rating: review.rating,
           subject: review.subject,
-          body: review.body
+          body: review.body,
+          textStatus: review.textStatus
         }
       ])
   );
@@ -211,13 +238,7 @@ export async function listUserOrders(params: {
     data: orders.map((order) => ({
       id: order.id,
       email: order.email,
-      items: mapOrderItems(
-        order.items,
-        order.status === "delivered" ? reviewsByOrderItemId : new Map()
-      ).map((item) => ({
-        ...item,
-        canRate: order.status === "delivered"
-      })),
+      items: mapOrderItems(order.items, reviewsByProductId, order.status === "delivered"),
       pricing: mapOrderPricing(order as OrderSnapshotRecord),
       shippingAddress: mapShippingAddress(order as OrderSnapshotRecord),
       payment: mapPayment((order as OrderSnapshotRecord).payment),
@@ -276,35 +297,39 @@ export async function getUserOrderById(params: {
     throw new HttpError(404, "Order not found", undefined, "ORDER_NOT_FOUND");
   }
 
-  const itemIds = order.items.map((item) => item.id);
-  const verifiedReviews = itemIds.length
+  const productIds = Array.from(new Set(order.items.map((item) => item.productId)));
+  const verifiedReviews = productIds.length
     ? await prisma.review.findMany({
         where: {
           userId,
-          isVerifiedPurchase: true,
-          orderItemId: {
-            in: itemIds
+          productId: {
+            in: productIds
+          },
+          verifiedRatingKey: {
+            not: null
           }
         },
         select: {
           id: true,
-          orderItemId: true,
+          productId: true,
           rating: true,
           subject: true,
-          body: true
+          body: true,
+          textStatus: true
         }
       })
     : [];
-  const reviewsByOrderItemId = new Map(
+  const reviewsByProductId = new Map(
     verifiedReviews
-      .filter((review) => Boolean(review.orderItemId))
+      .filter((review) => Boolean(review.productId))
       .map((review) => [
-        review.orderItemId as string,
+        review.productId as string,
         {
           id: review.id,
           rating: review.rating,
           subject: review.subject,
-          body: review.body
+          body: review.body,
+          textStatus: review.textStatus
         }
       ])
   );
@@ -313,13 +338,7 @@ export async function getUserOrderById(params: {
     data: {
       id: order.id,
       email: order.email,
-      items: mapOrderItems(
-        order.items,
-        order.status === "delivered" ? reviewsByOrderItemId : new Map()
-      ).map((item) => ({
-        ...item,
-        canRate: order.status === "delivered"
-      })),
+      items: mapOrderItems(order.items, reviewsByProductId, order.status === "delivered"),
       pricing: mapOrderPricing(order as OrderSnapshotRecord),
       shippingAddress: mapShippingAddress(order as OrderSnapshotRecord),
       payment: mapPayment((order as OrderSnapshotRecord).payment),

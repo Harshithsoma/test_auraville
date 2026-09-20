@@ -1,0 +1,75 @@
+    ?column?    | count 
+----------------+-------
+ User           |     6
+ Product        |     7
+ ProductVariant |    14
+ Order          |     7
+ OrderItem      |     7
+ Review         |    12
+(6 rows)
+
+ isVerifiedPurchase | count 
+--------------------+-------
+ f                  |     2
+ t                  |    10
+(2 rows)
+
+ userId | productId | count 
+--------+-----------+-------
+ u1     | p1        |     1
+ u1     | p7        |     1
+ u1     |           |     1
+ u2     | p2        |     2
+ u3     | p3        |     1
+ u4     | p3        |     1
+ u5     | p4        |     1
+ u6     | p4        |     1
+        | p7        |     1
+(9 rows)
+
+ id |              rating              | reviewCount 
+----+----------------------------------+-------------
+ p1 | 4.000000000000000000000000000000 |           1
+ p2 | 5.000000000000000000000000000000 |           1
+ p3 | 3.000000000000000000000000000000 |           2
+ p4 | 3.000000000000000000000000000000 |           2
+ p5 | 0.000000000000000000000000000000 |           0
+ p6 | 0.000000000000000000000000000000 |           0
+ p7 | 3.000000000000000000000000000000 |           1
+(7 rows)
+
+     entity     |               md5                
+----------------+----------------------------------
+ User           | 58fb544d421e7117738d43a27734ba82
+ ProductVariant | 26c9d850f00acc50b5268ec00463c9e5
+ Order          | c5ed464983fd617ef06f500947ca83b1
+ OrderItem      | ba20e7befce57459730e761055ca46b7
+(4 rows)
+
+ id  |           legacy_hash            
+-----+----------------------------------
+ r1  | facde3216b85cd1b5cd55d813fb0dae2
+ r10 | 02c15f8f7ffb1ee2cf52940a6d21f817
+ r11 | 6e234e51c52c60c9a05e1ff4c6583da0
+ r12 | 35caa68de06e9cc0038d9003bcc80e44
+ r2  | bb6cab62b6c50000810b9b5048da6acf
+ r3  | ee521a8a247cb249bcf269741d741ba9
+ r4  | f85449a8933ad4a2b54b130d69eecd62
+ r5  | 1c4592ee9f69b292ebe69a57505eabb0
+ r6  | 30eb9ec998e696550621627924104d77
+ r7  | 4a6389991a225233ed7fe77a679f2fd7
+ r8  | 58a6e8d143f0496cae9b13bfbb9cf1df
+ r9  | d07baf7fd609f011789d75b501d032e6
+(12 rows)
+
+ id |           legacy_hash            
+----+----------------------------------
+ p1 | d7dfa93644bd119abf768ce339869ef5
+ p2 | ed8bd9cfb958674c5e65354edd9bcb91
+ p3 | 03fcb4c9c3cb71cf73a2edf138eb12bd
+ p4 | 89ac5296fb55a42f4d88207e85a9a4e6
+ p5 | c5e7d8b4a1491bee7eadf71133d857b4
+ p6 | bb9d3265208b96601388b25f32e6965c
+ p7 | f2743d449c128e7b3d9ce8e527704767
+(7 rows)
+

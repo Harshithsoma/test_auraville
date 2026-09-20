@@ -311,19 +311,28 @@ function mapCoupon(coupon: {
   };
 }
 
-function mapReview(review: {
+
+type AdminReviewRecord = {
   id: string;
   productId: string | null;
   userId: string | null;
+  orderId: string | null;
   name: string;
   email: string | null;
   rating: number;
   subject: string | null;
   body: string;
+  isVerifiedPurchase: boolean;
   isApproved: boolean;
+  verifiedRatingKey: string | null;
+  textStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
+  product: { id: string; name: string } | null;
+  orderItem: { variantLabel: string } | null;
   createdAt: Date;
   updatedAt: Date;
-}): AdminReviewResponse {
+};
+
+function mapReview(review: AdminReviewRecord): AdminReviewResponse {
   return {
     id: review.id,
     productId: review.productId,
@@ -334,6 +343,19 @@ function mapReview(review: {
     subject: review.subject,
     body: review.body,
     isApproved: review.isApproved,
+    reviewType: review.isVerifiedPurchase ? "VERIFIED_PRODUCT" : "GENERAL_TESTIMONIAL",
+    moderationStatus: review.isVerifiedPurchase
+      ? review.textStatus
+      : review.isApproved
+        ? "APPROVED"
+        : "PENDING",
+    product: review.product,
+    verifiedPurchase: review.isVerifiedPurchase
+      ? {
+          orderId: review.orderId,
+          variantLabel: review.orderItem?.variantLabel ?? null
+        }
+      : null,
     createdAt: review.createdAt.toISOString(),
     updatedAt: review.updatedAt.toISOString()
   };
@@ -442,47 +464,25 @@ function validateCouponBusinessRules(params: {
   }
 }
 
-async function recomputeProductRating(productId: string): Promise<void> {
-  const aggregate = await prisma.review.aggregate({
-    where: {
-      productId,
-      isApproved: true
-    },
-    _avg: {
-      rating: true
-    },
-    _count: {
-      rating: true
-    }
-  });
 
-  const nextRating = aggregate._avg.rating ?? 0;
-  const nextCount = aggregate._count.rating ?? 0;
 
-  await prisma.product.update({
-    where: { id: productId },
-    data: {
-      rating: nextRating,
-      reviewCount: nextCount
-    }
-  });
-}
 
-async function getReviewByIdOrThrow(id: string): Promise<{
-  id: string;
-  productId: string | null;
-  userId: string | null;
-  name: string;
-  email: string | null;
-  rating: number;
-  subject: string | null;
-  body: string;
-  isApproved: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-}> {
+async function getReviewByIdOrThrow(id: string): Promise<AdminReviewRecord> {
   const review = await prisma.review.findUnique({
-    where: { id }
+    where: { id },
+    include: {
+      product: {
+        select: {
+          id: true,
+          name: true
+        }
+      },
+      orderItem: {
+        select: {
+          variantLabel: true
+        }
+      }
+    }
   });
 
   if (!review) {
@@ -889,8 +889,8 @@ export async function adminCreateProduct(
       availability: "available",
       launchStatus: productLaunchStatus,
       releaseNote: payload.releaseNote ?? null,
-      rating: payload.rating ?? 0,
-      reviewCount: payload.reviewCount ?? 0,
+      rating: 0,
+      reviewCount: 0,
       isFeatured: hasFeaturedVariant || (payload.isFeatured ?? false),
       isBestSeller: hasBestSellerVariant || (payload.isBestSeller ?? false),
       isNew: payload.isNew ?? false,
@@ -963,8 +963,6 @@ export async function adminPatchProduct(params: {
     data.launchStatus = "active";
   }
   if (payload.releaseNote !== undefined) data.releaseNote = payload.releaseNote;
-  if (payload.rating !== undefined) data.rating = payload.rating;
-  if (payload.reviewCount !== undefined) data.reviewCount = payload.reviewCount;
   if (payload.isFeatured !== undefined) data.isFeatured = payload.isFeatured;
   if (payload.isBestSeller !== undefined) data.isBestSeller = payload.isBestSeller;
   if (payload.isNew !== undefined) data.isNew = payload.isNew;
@@ -1899,6 +1897,19 @@ export async function adminListReviews(
     prisma.review.count({ where }),
     prisma.review.findMany({
       where,
+      include: {
+        product: {
+          select: {
+            id: true,
+            name: true
+          }
+        },
+        orderItem: {
+          select: {
+            variantLabel: true
+          }
+        }
+      },
       orderBy: { createdAt: "desc" },
       skip: (query.page - 1) * query.limit,
       take: query.limit
@@ -1916,45 +1927,85 @@ export async function adminListReviews(
   };
 }
 
+
 export async function adminApproveReview(
   params: AdminApproveReviewValidatedInput["params"]
 ): Promise<{ data: AdminReviewResponse }> {
   const review = await getReviewByIdOrThrow(params.id);
 
+  if (
+    review.isVerifiedPurchase &&
+    (review.textStatus !== "PENDING" || (!review.subject?.trim() && !review.body.trim()))
+  ) {
+    throw new HttpError(
+      400,
+      "Only pending written reviews can be approved.",
+      undefined,
+      "REVIEW_TEXT_NOT_SUBMITTED"
+    );
+  }
+
   const approved = await prisma.review.update({
     where: { id: review.id },
     data: {
-      isApproved: true
+      isApproved: true,
+      textStatus: "APPROVED"
+    },
+    include: {
+      product: {
+        select: {
+          id: true,
+          name: true
+        }
+      },
+      orderItem: {
+        select: {
+          variantLabel: true
+        }
+      }
     }
   });
-
-  if (approved.productId) {
-    await recomputeProductRating(approved.productId);
-  }
 
   return {
     data: mapReview(approved)
   };
 }
 
+
 export async function adminDeleteReview(
   params: AdminDeleteReviewValidatedInput["params"]
-): Promise<{ data: { id: string; deleted: true } }> {
+): Promise<{ data: { id: string; deleted: boolean; textRejected: boolean } }> {
   const review = await getReviewByIdOrThrow(params.id);
-  const productId = review.productId;
+
+  if (review.isVerifiedPurchase) {
+    await prisma.review.update({
+      where: { id: review.id },
+      data: {
+        subject: null,
+        body: "",
+        isApproved: false,
+        textStatus: "REJECTED"
+      }
+    });
+
+    return {
+      data: {
+        id: params.id,
+        deleted: false,
+        textRejected: true
+      }
+    };
+  }
 
   await prisma.review.delete({
     where: { id: review.id }
   });
 
-  if (productId) {
-    await recomputeProductRating(productId);
-  }
-
   return {
     data: {
       id: params.id,
-      deleted: true
+      deleted: true,
+      textRejected: false
     }
   };
 }

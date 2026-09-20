@@ -95,6 +95,7 @@ export function AuthClient() {
   const completeAuth = useAuthStore((state) => state.completeAuth);
   const user = useAuthStore((state) => state.user);
   const isHydrating = useAuthStore((state) => state.isHydrating);
+  const hasHydrated = useAuthStore((state) => state.hasHydrated);
 
   const [mode, setMode] = useState<AuthMode>("login");
   const [loginStep, setLoginStep] = useState<LoginStep>("identifier");
@@ -152,10 +153,10 @@ export function AuthClient() {
   }, []);
 
   useEffect(() => {
-    if (!isHydrating && user) {
+    if (hasHydrated && !isHydrating && user) {
       router.replace(redirectPath);
     }
-  }, [isHydrating, redirectPath, router, user]);
+  }, [hasHydrated, isHydrating, redirectPath, router, user]);
 
   useEffect(() => {
     if (signupResendSeconds <= 0) {
@@ -681,6 +682,18 @@ export function AuthClient() {
   }
 
   const signupChecks = signupValidation.checks;
+
+  if (!hasHydrated || isHydrating || user) {
+    return (
+      <section
+        className="mx-auto flex min-h-64 max-w-[440px] items-center justify-center rounded-3xl border border-[var(--line)] bg-white p-8 text-sm text-[var(--muted)]"
+        role="status"
+        aria-live="polite"
+      >
+        Checking your account...
+      </section>
+    );
+  }
 
   return (
     <section className="relative mx-auto max-w-[440px] overflow-hidden rounded-3xl border border-[var(--line)] bg-gradient-to-b from-[#fffef9] via-white to-[#fbfdf9] p-6 shadow-[0_24px_70px_rgb(23_33_28_/_11%)] md:p-8">

@@ -133,8 +133,6 @@ const productBaseBodySchema = z.object({
   availability: availabilitySchema.default("available"),
   launchStatus: launchStatusSchema.optional(),
   releaseNote: z.string().trim().min(1).max(255).nullable().optional(),
-  rating: z.coerce.number().min(0).max(5).optional(),
-  reviewCount: z.coerce.number().int().min(0).optional(),
   isFeatured: z.boolean().optional(),
   isBestSeller: z.boolean().optional(),
   isNew: z.boolean().optional(),

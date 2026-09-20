@@ -26,7 +26,9 @@ export const authRateLimiter = rateLimit({
   max: 20,
   standardHeaders: true,
   legacyHeaders: false,
-  message: defaultMessage
+  message: defaultMessage,
+  // Mounted at /auth: session traffic has separate refresh/logout and global limits.
+  skip: (request) => ["/me", "/refresh", "/logout"].includes(request.path)
 });
 
 export const otpSendRateLimiter = rateLimit({

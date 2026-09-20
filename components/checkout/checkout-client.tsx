@@ -421,6 +421,8 @@ export default function CheckoutClient() {
   const clearCart = useCartStore((state) => state.clearCart);
   const promoCode = useCartStore((state) => state.promoCode);
   const user = useAuthStore((state) => state.user);
+  const isAuthHydrating = useAuthStore((state) => state.isHydrating);
+  const hasAuthHydrated = useAuthStore((state) => state.hasHydrated);
   const { summary, enrichedItems, pricingError, isBackendPricing, isPricingLoading } = useCartPricing();
 
   const [contact, setContact] = useState<ContactFormState>(EMPTY_CONTACT);
@@ -599,7 +601,7 @@ export default function CheckoutClient() {
 
   function onUseNewAddress() {
     setUseNewAddress(true);
-    setContact(EMPTY_CONTACT);
+    setContact(user ? { name: "", email: user.email, phone: "" } : EMPTY_CONTACT);
     setShippingAddress(EMPTY_ADDRESS);
     setSaveAddressForLater(false);
     setAddressNotice(null);
@@ -727,7 +729,7 @@ export default function CheckoutClient() {
         promoCode: promoCode ?? undefined,
         customer: {
           name: contact.name.trim(),
-          email: contact.email.trim(),
+          email: (user?.email ?? contact.email).trim(),
           phone: contact.phone.trim()
         },
         shippingAddress: {
@@ -885,7 +887,7 @@ export default function CheckoutClient() {
     }
   }
 
-  if (!hasMounted) {
+  if (!hasMounted || isAuthHydrating || !hasAuthHydrated) {
     return <div className="rounded-lg border border-[var(--line)] bg-white p-8">Preparing checkout...</div>;
   }
 
@@ -914,13 +916,20 @@ export default function CheckoutClient() {
             <label className="block">
               <span className="text-sm font-semibold">Email</span>
               <Input
-                className="mt-2"
+                className={user ? "mt-2 cursor-not-allowed bg-[#f4f7f4] text-[var(--muted)]" : "mt-2"}
                 type="email"
                 value={contact.email}
                 onChange={(event) => setContact((current) => ({ ...current, email: event.target.value }))}
                 aria-invalid={Boolean(errors.email)}
+                aria-readonly={Boolean(user)}
+                readOnly={Boolean(user)}
                 autoComplete="email"
               />
+              {user ? (
+                <span className="mt-1 block text-xs text-[var(--muted)]">
+                  Orders use the email linked to your Auraville account.
+                </span>
+              ) : null}
               {errors.email ? <span className="mt-1 block text-xs text-[var(--coral)]">{errors.email}</span> : null}
             </label>
             <label className="block sm:col-span-2">

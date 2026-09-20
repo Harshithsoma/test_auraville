@@ -1,4 +1,5 @@
 import { formatPrice } from "@/components/ui/price";
+import { getPaymentStatusLabel } from "@/lib/order-display-status";
 
 export type CustomerOrderPricing = {
   originalSubtotal: number;
@@ -41,14 +42,7 @@ export function formatDiscount(value: number): string {
 }
 
 export function paymentStatusLabel(payment: CustomerOrderPayment, orderStatus: string): string {
-  if (payment?.status === "paid") return "Paid";
-  if (payment?.status === "failed") return "Payment Failed";
-  if (payment?.status === "refunded") return "Refunded";
-  if (payment?.status === "created") return "Payment Pending";
-  if (orderStatus === "payment_failed") return "Payment Failed";
-  if (orderStatus === "pending") return "Payment Pending";
-  if (orderStatus === "cancelled") return "Cancelled";
-  return "Paid";
+  return getPaymentStatusLabel(payment?.status, orderStatus);
 }
 
 export function totalLabel(payment: CustomerOrderPayment, orderStatus: string): string {

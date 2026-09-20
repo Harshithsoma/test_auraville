@@ -38,6 +38,7 @@ type ActiveReviewEditor = {
   selectedRating: number;
   subject: string;
   body: string;
+  textStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
 };
 
 type VerifiedRateResponse = {
@@ -248,7 +249,8 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
       reviewId: item.verifiedReview?.reviewId ?? null,
       selectedRating: item.verifiedReview?.rating ?? 0,
       subject: item.verifiedReview?.subject ?? "",
-      body: item.verifiedReview?.body ?? ""
+      body: item.verifiedReview?.body ?? "",
+      textStatus: item.verifiedReview?.textStatus ?? "NONE"
     });
     setOpenSections((current) => ({ ...current, items: true }));
     setReviewMessage("");
@@ -267,18 +269,21 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
       reviewId: requestedItem.verifiedReview?.reviewId ?? null,
       selectedRating: requestedItem.verifiedReview?.rating ?? 0,
       subject: requestedItem.verifiedReview?.subject ?? "",
-      body: requestedItem.verifiedReview?.body ?? ""
+      body: requestedItem.verifiedReview?.body ?? "",
+      textStatus: requestedItem.verifiedReview?.textStatus ?? "NONE"
     });
     setOpenSections((current) => ({ ...current, items: true }));
     setReviewMessage("");
   }, [order, requestedReviewItemId]);
 
-  function patchReview(itemId: string, review: CustomerOrderItem["verifiedReview"]) {
+  function patchProductReview(productId: string, review: CustomerOrderItem["verifiedReview"]) {
     setOrder((current) =>
       current
         ? {
             ...current,
-            items: current.items.map((item) => (item.id === itemId ? { ...item, verifiedReview: review } : item))
+            items: current.items.map((item) =>
+              item.productId === productId ? { ...item, verifiedReview: review } : item
+            )
           }
         : current
     );
@@ -301,11 +306,14 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
         reviewId: response.data.reviewId,
         rating,
         subject: activeEditor?.subject || null,
-        body: activeEditor?.body ?? ""
+        body: activeEditor?.body ?? "",
+        textStatus: activeEditor?.textStatus ?? "NONE"
       };
-      patchReview(item.id, nextReview);
+      patchProductReview(item.productId, nextReview);
       setActiveEditor((current) =>
-        current ? { ...current, reviewId: response.data.reviewId, selectedRating: rating } : current
+        current
+          ? { ...current, reviewId: response.data.reviewId, selectedRating: rating }
+          : current
       );
       setReviewMessage(response.data.message);
     } catch (error) {
@@ -338,12 +346,13 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
         body: activeEditor.body.trim() || undefined
       });
 
-      const currentItem = order?.items.find((item) => item.id === activeEditor.orderItemId);
-      patchReview(activeEditor.orderItemId, {
+      const currentItem = order?.items.find((item) => item.productId === activeEditor.productId);
+      patchProductReview(activeEditor.productId, {
         reviewId: activeEditor.reviewId,
         rating: activeEditor.selectedRating,
         subject: activeEditor.subject.trim() || null,
-        body: activeEditor.body.trim() || currentItem?.verifiedReview?.body || ""
+        body: activeEditor.body.trim() || currentItem?.verifiedReview?.body || "",
+        textStatus: "PENDING"
       });
       setReviewMessage(response.data.message);
       setActiveEditor(null);
@@ -468,7 +477,7 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
                             type="button"
                             onClick={() => openReviewEditor(item)}
                           >
-                            {item.verifiedReview ? `Rated ${item.verifiedReview.rating}/5 · Edit review` : "Rate product"}
+                            {item.verifiedReview ? `Rated ${item.verifiedReview.rating}/5 · Edit rating` : "Rate this product"}
                           </button>
                         ) : null}
                       </div>
@@ -477,7 +486,16 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
 
                     {isEditing ? (
                       <div className="mt-3 rounded-lg border border-[var(--line)] bg-white p-3">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Rating</p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+                            Rate this product
+                          </p>
+                          {activeEditor.textStatus !== "NONE" ? (
+                            <span className="rounded-full bg-[var(--mint)] px-2 py-1 text-[10px] font-semibold uppercase text-[var(--leaf-deep)]">
+                              Text {activeEditor.textStatus.toLowerCase()}
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="mt-2 flex items-center gap-2">
                           {Array.from({ length: 5 }).map((_, index) => {
                             const rating = index + 1;
@@ -498,7 +516,7 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
                           })}
                         </div>
                         <label className="mt-3 block">
-                          <span className="text-xs font-semibold">Subject</span>
+                          <span className="text-xs font-semibold">Subject (optional)</span>
                           <Input
                             className="mt-1"
                             maxLength={REVIEW_SUBJECT_MAX_LENGTH}
@@ -509,7 +527,7 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
                           />
                         </label>
                         <label className="mt-3 block">
-                          <span className="text-xs font-semibold">Optional review</span>
+                          <span className="text-xs font-semibold">Tell us more about your experience (optional)</span>
                           <Textarea
                             className="mt-1 min-h-20"
                             maxLength={REVIEW_BODY_MAX_LENGTH}
@@ -525,9 +543,9 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
                             type="button"
                             onClick={() => void submitReviewText()}
                           >
-                            {isSavingText ? "Saving..." : "Save review"}
+                            {isSavingText ? "Submitting..." : "Submit Review"}
                           </Button>
-                          <Button type="button" variant="secondary" onClick={() => setActiveEditor(null)}>Close</Button>
+                          <Button type="button" variant="secondary" onClick={() => setActiveEditor(null)}>Skip</Button>
                         </div>
                       </div>
                     ) : null}

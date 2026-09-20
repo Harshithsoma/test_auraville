@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { useCartStore } from "@/stores/cart-store";
+import { getCartPricingScope, useCartStore } from "@/stores/cart-store";
 import { FREE_SHIPPING_THRESHOLD } from "@/lib/cart-pricing-config";
 
 const PRICING_SYNC_DEBOUNCE_MS = 40;
@@ -39,6 +39,9 @@ const EMPTY_SUMMARY: CartSummary = {
 export function useCartPricing() {
   const items = useCartStore((state) => state.items);
   const promoCode = useCartStore((state) => state.promoCode);
+  const mode = useCartStore((state) => state.mode);
+  const accountCartUserId = useCartStore((state) => state.accountCartUserId);
+  const pricingScope = useCartStore((state) => state.pricingScope);
   const pricing = useCartStore((state) => state.pricing);
   const pricingError = useCartStore((state) => state.pricingError);
   const isPricingLoading = useCartStore((state) => state.isPricingLoading);
@@ -52,10 +55,10 @@ export function useCartPricing() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [items, promoCode, syncPricing]);
+  }, [items, promoCode, mode, accountCartUserId, syncPricing]);
 
   const hasFreshBackendPricing = useMemo(() => {
-    if (!pricing) return false;
+    if (!pricing || pricingScope !== getCartPricingScope(mode, accountCartUserId)) return false;
     if (pricing.items.length !== items.length) return false;
     if ((pricing.summary.promoCode ?? null) !== (promoCode ?? null)) return false;
 
@@ -65,34 +68,39 @@ export function useCartPricing() {
       );
       return Boolean(pricedItem && pricedItem.quantity === item.quantity);
     });
-  }, [items, pricing, promoCode]);
+  }, [items, pricing, promoCode, pricingScope, mode, accountCartUserId]);
 
-  const summary = hasFreshBackendPricing && pricing ? pricing.summary : { ...EMPTY_SUMMARY, promoCode };
+  const summary = pricing?.summary ?? { ...EMPTY_SUMMARY, promoCode };
   const isPricingPending = items.length > 0 && !hasFreshBackendPricing && !pricingError;
-  const enrichedItems = useMemo(() => items.map((item) => {
-    const pricedItem = hasFreshBackendPricing
-      ? pricing?.items.find(
-          (candidate) => candidate.productId === item.productId && candidate.variantId === item.variantId
-        )
-      : undefined;
-    const effectiveUnitPrice = pricedItem?.unitPrice ?? 0;
-    const compareAtUnitPrice = pricedItem?.compareAtUnitPrice ?? effectiveUnitPrice;
+  const enrichedItems = useMemo(() => {
+    const pricingByItem = new Map(
+      pricing?.items.map((item) => [`${item.productId}:${item.variantId}`, item]) ?? []
+    );
 
-    return {
-      ...item,
-      slug: pricedItem?.slug ?? item.slug,
-      name: pricedItem?.name ?? item.name,
-      image: pricedItem?.image ?? "",
-      variantLabel: pricedItem?.variantLabel ?? item.variantLabel,
-      unitPrice: effectiveUnitPrice,
-      compareAtUnitPrice,
-      lineTotal: pricedItem?.lineTotal ?? effectiveUnitPrice * item.quantity,
-      compareAtTotal: compareAtUnitPrice * item.quantity,
-      lineSavings: Math.max(0, compareAtUnitPrice * item.quantity - (pricedItem?.lineTotal ?? effectiveUnitPrice * item.quantity)),
-      available: pricedItem?.available ?? true,
-      stock: pricedItem?.stock ?? Number.POSITIVE_INFINITY
-    };
-  }), [hasFreshBackendPricing, items, pricing]);
+    return items.map((item) => {
+      const pricedItem = pricingByItem.get(`${item.productId}:${item.variantId}`);
+      const effectiveUnitPrice = pricedItem?.unitPrice ?? 0;
+      const compareAtUnitPrice = pricedItem?.compareAtUnitPrice ?? effectiveUnitPrice;
+      const pricedQuantity = pricedItem?.quantity ?? item.quantity;
+      const lineTotal = pricedItem?.lineTotal ?? 0;
+
+      return {
+        ...item,
+        slug: pricedItem?.slug ?? item.slug,
+        name: pricedItem?.name ?? item.name,
+        image: pricedItem?.image ?? item.image,
+        variantLabel: pricedItem?.variantLabel ?? item.variantLabel,
+        unitPrice: effectiveUnitPrice,
+        compareAtUnitPrice,
+        lineTotal,
+        compareAtTotal: compareAtUnitPrice * pricedQuantity,
+        lineSavings: Math.max(0, compareAtUnitPrice * pricedQuantity - lineTotal),
+        available: pricedItem?.available ?? true,
+        stock: pricedItem?.stock ?? Number.POSITIVE_INFINITY,
+        hasPricingSnapshot: Boolean(pricedItem)
+      };
+    });
+  }, [items, pricing]);
 
   return {
     summary,

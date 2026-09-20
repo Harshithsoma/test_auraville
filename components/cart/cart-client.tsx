@@ -57,7 +57,7 @@ export default function CartClient() {
     <div className="grid gap-8 lg:grid-cols-[1fr_360px]">
       <section className="space-y-4" aria-label="Cart items">
         {enrichedItems.map((item) => {
-          const isItemRefreshing = isPricingPending;
+          const isItemRefreshing = isPricingPending && !item.hasPricingSnapshot;
           const discountPercent = isItemRefreshing ? 0 : getDiscountPercent(item.compareAtUnitPrice, item.unitPrice);
           return (
           <article
@@ -65,7 +65,7 @@ export default function CartClient() {
             key={`${item.productId}-${item.variantId}`}
           >
             <div className="relative aspect-square overflow-hidden rounded-lg bg-[var(--mint)]">
-              {isItemRefreshing || !item.image ? (
+              {!item.image ? (
                 <span className="absolute inset-0 animate-pulse bg-[var(--line)]/60" aria-hidden="true" />
               ) : (
                 <Image
@@ -193,7 +193,7 @@ export default function CartClient() {
           </div>
           <div className="flex justify-between border-t border-[var(--line)] pt-4 text-base">
             <dt className="font-semibold">Total</dt>
-            <dd className="font-semibold">{isPricingPending ? "Calculating..." : formatPrice(summary.total)}</dd>
+            <dd className="font-semibold">{formatPrice(summary.total)}</dd>
           </div>
         </dl>
         {summary.totalSavings > 0 ? (

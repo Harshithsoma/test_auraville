@@ -91,6 +91,16 @@ export type AdminReviewResponse = {
   subject: string | null;
   body: string;
   isApproved: boolean;
+  reviewType: "GENERAL_TESTIMONIAL" | "VERIFIED_PRODUCT";
+  moderationStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
+  product: {
+    id: string;
+    name: string;
+  } | null;
+  verifiedPurchase: {
+    orderId: string | null;
+    variantLabel: string | null;
+  } | null;
   createdAt: string;
   updatedAt: string;
 };

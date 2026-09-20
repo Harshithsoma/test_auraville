@@ -1,3 +1,8 @@
+import {
+  deriveOrderDisplayState,
+  ORDER_FULFILLMENT_STAGES,
+  type OrderFulfillmentStage
+} from "@/lib/order-display-status";
 import type {
   CustomerOrderPayment,
   CustomerOrderPricing,
@@ -9,6 +14,7 @@ export type VerifiedReview = {
   rating: number;
   subject: string | null;
   body: string;
+  textStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
 };
 
 export type CustomerOrderItem = {
@@ -25,12 +31,7 @@ export type CustomerOrderItem = {
   verifiedReview: VerifiedReview | null;
 };
 
-export type OrderFulfillmentStage =
-  | "order_placed"
-  | "processing"
-  | "shipped"
-  | "out_for_delivery"
-  | "delivered";
+export type { OrderFulfillmentStage } from "@/lib/order-display-status";
 
 export type CustomerOrder = {
   id: string;
@@ -59,13 +60,7 @@ export type OrderDetailResponse = {
   data: CustomerOrder;
 };
 
-export const ORDER_TRACKING_STAGES: Array<{ key: OrderFulfillmentStage; label: string }> = [
-  { key: "order_placed", label: "Order Placed" },
-  { key: "processing", label: "Processing" },
-  { key: "shipped", label: "Shipped" },
-  { key: "out_for_delivery", label: "Out for Delivery" },
-  { key: "delivered", label: "Delivered" }
-];
+export const ORDER_TRACKING_STAGES = ORDER_FULFILLMENT_STAGES;
 
 export type DerivedTrackingState = {
   stage: OrderFulfillmentStage;
@@ -98,48 +93,18 @@ export function isPendingOrderExpired(order: CustomerOrder): boolean {
 }
 
 export function deriveTrackingState(order: CustomerOrder): DerivedTrackingState {
-  if (order.status === "payment_failed" || isPendingOrderExpired(order)) {
-    return {
-      stage: "order_placed",
-      headline: "Payment Failed",
-      isFailed: true,
-      isStopped: true
-    };
-  }
-
-  if (order.status === "pending") {
-    return {
-      stage: "order_placed",
-      headline: "Payment Pending",
-      isFailed: false,
-      isStopped: true
-    };
-  }
-
-  if (order.status === "cancelled") {
-    return {
-      stage: "order_placed",
-      headline: "Cancelled",
-      isFailed: false,
-      isStopped: true
-    };
-  }
-
-  const stageByStatus: Partial<Record<string, OrderFulfillmentStage>> = {
-    confirmed: "order_placed",
-    packed: "processing",
-    shipped: "shipped",
-    out_for_delivery: "out_for_delivery",
-    delivered: "delivered"
-  };
-  const stage = stageByStatus[order.status] ?? order.fulfillmentStage ?? "order_placed";
-  const currentLabel = ORDER_TRACKING_STAGES.find((item) => item.key === stage)?.label ?? "Order Placed";
+  const display = deriveOrderDisplayState({
+    orderStatus: order.status,
+    paymentStatus: order.payment?.status,
+    fulfillmentStage: order.fulfillmentStage,
+    pendingExpired: isPendingOrderExpired(order)
+  });
 
   return {
-    stage,
-    headline: currentLabel,
-    isFailed: false,
-    isStopped: false
+    stage: display.stage,
+    headline: display.label,
+    isFailed: display.isFailed,
+    isStopped: display.isStopped
   };
 }
 
@@ -147,7 +112,9 @@ export function orderStatusTone(order: CustomerOrder): string {
   const tracking = deriveTrackingState(order);
   if (tracking.isFailed) return "border-[#efb7b0] bg-[#fff4f3] text-[var(--coral)]";
   if (tracking.headline === "Payment Pending") return "border-[#f0d9a2] bg-[#fff9e9] text-[#8a6517]";
-  if (tracking.headline === "Cancelled") return "border-[#d8d8d8] bg-[#f5f5f5] text-[#555]";
+  if (tracking.headline === "Cancelled" || tracking.headline === "Refunded") {
+    return "border-[#d8d8d8] bg-[#f5f5f5] text-[#555]";
+  }
   if (tracking.stage === "delivered") return "border-[#bfe3c8] bg-[var(--mint)] text-[var(--leaf-deep)]";
   if (tracking.stage === "shipped" || tracking.stage === "out_for_delivery") {
     return "border-[#efd7a1] bg-[#fff9e8] text-[#936513]";

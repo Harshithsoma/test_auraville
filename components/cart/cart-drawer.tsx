@@ -264,7 +264,7 @@ export function CartDrawer() {
           ) : (
             <div className="space-y-3">
               {drawerItems.map((item) => {
-                const isItemRefreshing = isPricingPending;
+                const isItemRefreshing = isPricingPending && !item.hasPricingSnapshot;
                 const discountPercent = isItemRefreshing ? 0 : getDiscountPercent(item.compareAtUnitPrice, item.unitPrice);
                 return (
                 <article className="rounded-lg border border-[var(--line)] bg-white p-3" key={`${item.productId}-${item.variantId}`}>
@@ -274,7 +274,7 @@ export function CartDrawer() {
                       href={`/product/${item.slug}`}
                       onClick={closeDrawerForNavigation}
                     >
-                      {isItemRefreshing || !item.image || !item.slug ? (
+                      {!item.image || !item.slug ? (
                         <span className="absolute inset-0 animate-pulse bg-[var(--line)]/60" aria-hidden="true" />
                       ) : (
                         <Image alt={item.name} className="object-cover" fill sizes="(min-width: 640px) 78px, 74px" src={item.image} />
@@ -414,7 +414,7 @@ export function CartDrawer() {
           >
             <span>Estimated total</span>
             <span className="flex items-center gap-2">
-              {isPricingPending ? "Calculating..." : formatPrice(summary.total)}
+              {formatPrice(summary.total)}
               <span className={`text-base transition ${isSummaryOpen ? "rotate-180" : ""}`}>⌃</span>
             </span>
           </button>
@@ -442,7 +442,7 @@ export function CartDrawer() {
               </div>
               <div className="flex justify-between border-t border-[var(--line)] pt-2 text-sm font-semibold">
                 <span>Final total</span>
-                <span>{isPricingPending ? "Calculating..." : formatPrice(summary.total)}</span>
+                <span>{formatPrice(summary.total)}</span>
               </div>
               {summary.totalSavings > 0 ? <p className="text-[var(--leaf)]">You saved {formatPrice(summary.totalSavings)}</p> : null}
               {!isBackendPricing ? (

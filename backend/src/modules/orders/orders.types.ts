@@ -14,6 +14,7 @@ export type OrderItemView = {
     rating: number;
     subject: string | null;
     body: string;
+    textStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
   } | null;
 };
 

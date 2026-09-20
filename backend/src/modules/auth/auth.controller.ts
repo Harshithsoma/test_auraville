@@ -209,8 +209,10 @@ export const refreshController: RequestHandler = async (req, res, next) => {
 
     res.status(200).json({ data: result.data });
   } catch (error) {
-    clearRefreshCookie(res);
-    clearCsrfCookie(res);
+    if (error instanceof HttpError && error.statusCode === 401) {
+      clearRefreshCookie(res);
+      clearCsrfCookie(res);
+    }
     next(error);
   }
 };

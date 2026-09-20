@@ -48,6 +48,13 @@ enum PaymentStatus {
   refunded
 }
 
+enum ReviewTextStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum CouponType {
   PERCENT
   FLAT
@@ -511,6 +518,8 @@ model Review {
   body       String
   isVerifiedPurchase Boolean @default(false)
   isApproved Boolean  @default(false)
+  verifiedRatingKey String? @unique
+  textStatus ReviewTextStatus @default(NONE)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -522,10 +531,10 @@ model Review {
   @@index([productId])
   @@index([isApproved])
   @@index([isVerifiedPurchase])
+  @@index([textStatus])
   @@index([orderId])
   @@index([orderItemId])
   @@index([createdAt])
-  @@unique([orderItemId])
 }
 
 model ReviewRequestToken {

@@ -126,6 +126,7 @@ export async function createCheckoutOrder(params: {
   authUser?: AuthenticatedUser;
 }): Promise<CheckoutOrderResponse> {
   const { payload, authUser } = params;
+  const customerEmail = (authUser?.email ?? payload.customer.email).trim().toLowerCase();
 
   const normalizedPromoCode = normalizePromoCode(payload.promoCode);
   const validatedItems = await enrichCartItems(payload.items);
@@ -146,7 +147,7 @@ export async function createCheckoutOrder(params: {
       subtotal,
       context: {
         userId: authUser?.id,
-        email: payload.customer.email
+        email: customerEmail
       }
     });
 
@@ -173,7 +174,7 @@ export async function createCheckoutOrder(params: {
 
   const recentOrders = await prisma.order.findMany({
     where: {
-      email: payload.customer.email,
+      email: customerEmail,
       status: "pending",
       createdAt: {
         gte: recentCutoff
@@ -299,7 +300,7 @@ export async function createCheckoutOrder(params: {
     data: {
       id: orderId,
       userId: authUser?.id,
-      email: payload.customer.email,
+      email: customerEmail,
       name: payload.customer.name,
       phone: payload.customer.phone,
       addressLine1: payload.shippingAddress.addressLine1,
