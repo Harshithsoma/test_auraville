@@ -2,6 +2,8 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { SessionRetry } from "@/components/auth/session-retry";
+import { useAuthStore } from "@/stores/auth-store";
 import { useCartPricing } from "@/hooks/use-cart-pricing";
 import { useCartStore } from "@/stores/cart-store";
 import { useHasMounted } from "@/hooks/use-has-mounted";
@@ -26,12 +28,15 @@ export default function CartClient() {
   const promoCode = useCartStore((state) => state.promoCode);
   const applyPromoCode = useCartStore((state) => state.applyPromoCode);
   const clearPromoCode = useCartStore((state) => state.clearPromoCode);
-  const { summary, enrichedItems, pricingError, isBackendPricing, isPricingLoading, isPricingPending } = useCartPricing();
+  const { summary, enrichedItems, pricingError, isBackendPricing, isPricingLoading, isPricingPending, accountCartReady, cartSyncError, canCheckout, isAccountCartSyncing, syncPricing } = useCartPricing();
 
-  if (!hasMounted) {
+  const authReady = useAuthStore(state => state.hasHydrated);
+  const retryCart = useCartStore(state => state.retryAccountCart);
+
+  if (!hasMounted || !authReady || !accountCartReady) {
     return (
       <div className="rounded-lg border border-[var(--line)] bg-white p-8">
-        Loading cart...
+        <SessionRetry>{cartSyncError ? <div role="status"><p>{cartSyncError}</p><Button type="button" onClick={() => void retryCart()}>Retry cart</Button></div> : "Loading cart..."}</SessionRetry>
       </div>
     );
   }
@@ -144,14 +149,15 @@ export default function CartClient() {
 
       <aside className="h-fit rounded-lg border border-[var(--line)] bg-white p-6 lg:sticky lg:top-28">
         <h2 className="text-xl font-semibold">Price breakdown</h2>
+        {cartSyncError ? <p role="status" className="mt-3 text-xs text-[var(--coral)]">{cartSyncError}</p> : null}
         {pricingError ? (
           <p className="mt-3 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] px-3 py-2 text-xs font-semibold text-[var(--coral)]">
-            {pricingError}
+            {pricingError} <button type="button" className="underline" onClick={() => void syncPricing()}>Retry prices</button>
           </p>
         ) : null}
-        {!isBackendPricing ? (
+        {!canCheckout ? (
           <p className="mt-3 rounded-lg border border-[var(--line)] bg-[var(--mint)] px-3 py-2 text-xs text-[var(--muted)]">
-            Live backend pricing is unavailable. Showing local estimate.
+            {isPricingPending || isAccountCartSyncing ? "Updating cart. The last confirmed prices are shown when available." : "Current totals are not confirmed."}
           </p>
         ) : null}
         <div className="mt-4">
@@ -199,9 +205,8 @@ export default function CartClient() {
         {summary.totalSavings > 0 ? (
           <p className="mt-4 text-xs font-semibold text-[var(--leaf)]">You saved {formatPrice(summary.totalSavings)}</p>
         ) : null}
-        <Button className="mt-6 w-full" href="/checkout">
-          Checkout
-        </Button>
+        {canCheckout && isBackendPricing ? <Button className="mt-6 w-full" href="/checkout">Checkout</Button>
+          : <Button className="mt-6 w-full" disabled type="button">Checkout</Button>}
         <p className="mt-4 text-xs leading-5 text-[var(--muted)]">
           Free shipping above {formatPrice(summary.freeShippingThreshold)}. Razorpay payment
           handoff is ready for backend wiring.

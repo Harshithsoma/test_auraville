@@ -1,3 +1,4 @@
+import { JsonLd } from "@/components/seo/json-ld";
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AuthSessionBootstrap } from "@/components/auth/auth-session-bootstrap";
@@ -93,20 +94,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   return (
     <html lang="en" data-scroll-behavior="smooth">
       <body>
-        <script
-          id="auraville-organization-json-ld"
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }}
-        />
-        <script
-          id="auraville-website-json-ld"
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
-        />
+        <JsonLd id="auraville-organization-json-ld" data={organizationJsonLd} />
+        <JsonLd id="auraville-website-json-ld" data={websiteJsonLd} />
         <RouteProgress />
         <AuthSessionBootstrap />
         <Header />
-        <main>{children}</main>
+        <main className="min-h-[calc(100svh-5rem)]">{children}</main>
         <Footer />
         <CartDrawer />
       </body>

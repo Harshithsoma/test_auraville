@@ -1,8 +1,10 @@
 "use client";
 
+import { LoadingPanel } from "@/components/ui/loading-panel";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, commerceApi } from "@/services/api";
+import { SessionRetry } from "@/components/auth/session-retry";
 import { useAuthStore } from "@/stores/auth-store";
 import { useHasMounted } from "@/hooks/use-has-mounted";
 import { Button } from "@/components/ui/button";
@@ -17,17 +19,8 @@ import {
   type OrdersListResponse
 } from "@/components/orders/order-data";
 import { OrderItemThumbnail } from "@/components/orders/order-item-thumbnail";
-
-type VerifiedPromptResponse = {
-  data: {
-    productId: string;
-    productName: string;
-    productSlug: string;
-    productImage: string;
-    orderId: string;
-    orderItemId: string;
-  } | null;
-};
+import { getRateableItems, ProductRatingDialog } from "@/components/orders/product-rating-dialog";
+import { productRatingKey, useProductRatingStore } from "@/stores/product-rating-store";
 
 const ORDERS_PAGE_SIZE = 10;
 
@@ -89,17 +82,17 @@ function SummaryIcon({ kind }: { kind: "items" | "total" | "shipping" }) {
   );
 }
 
-function OrderListCard({ order }: { order: CustomerOrder }) {
+function OrderListCard({ order, ratingAction }: { order: CustomerOrder; ratingAction?: { label: string; open: () => void } }) {
   const tracking = deriveTrackingState(order);
   const itemCount = getOrderItemCount(order);
   const previewItems = order.items.filter((item) => Boolean(item.image)).slice(0, 3);
   const detailHref = `/orders/${encodeURIComponent(order.id)}`;
 
   return (
-    <article>
+    <article className="overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-[0_10px_35px_rgb(23_33_28_/_4%)] transition hover:border-[var(--leaf)]">
       <Link
         aria-label={`View details for order ${order.id}`}
-        className="focus-ring group grid grid-cols-[0.8fr_0.65fr_1.35fr] overflow-hidden rounded-xl border border-[var(--line)] bg-white p-4 shadow-[0_10px_35px_rgb(23_33_28_/_4%)] transition hover:border-[var(--leaf)] hover:shadow-[0_14px_40px_rgb(23_33_28_/_8%)] sm:p-5 lg:grid-cols-[1.35fr_1fr_0.65fr_1.45fr_auto] lg:items-center lg:p-0"
+        className="focus-ring group grid grid-cols-[0.8fr_0.65fr_1.35fr] rounded-xl p-4 sm:p-5 lg:grid-cols-[1.35fr_1fr_0.65fr_1.45fr_auto] lg:items-center lg:p-0"
         href={detailHref}
       >
         <div className="col-span-3 flex min-w-0 items-start justify-between gap-3 border-b border-[var(--line)] pb-4 lg:col-span-1 lg:block lg:border-b-0 lg:p-5">
@@ -174,11 +167,27 @@ function OrderListCard({ order }: { order: CustomerOrder }) {
           </svg>
         </div>
       </Link>
+      {ratingAction ? (
+        <div className="flex justify-end border-t border-[var(--line)] px-4 py-1.5 sm:px-5">
+          <button
+            className="focus-ring min-h-10 rounded-md px-2 text-sm font-semibold text-[var(--leaf-deep)] hover:bg-[var(--mint)]"
+            type="button"
+            onClick={ratingAction.open}
+          >
+            {ratingAction.label}
+          </button>
+        </div>
+      ) : null}
     </article>
   );
 }
 
 export function OrdersClient() {
+  const ownerId = useAuthStore((state) => state.user?.id);
+  return <OrdersContent key={ownerId ?? "guest"} />;
+}
+
+function OrdersContent() {
   const hasMounted = useHasMounted();
   const user = useAuthStore((state) => state.user);
   const isHydrating = useAuthStore((state) => state.isHydrating);
@@ -192,9 +201,10 @@ export function OrdersClient() {
     total: 0,
     totalPages: 0
   });
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [pendingPrompt, setPendingPrompt] = useState<VerifiedPromptResponse["data"]>(null);
+  const [activeRatingOrderId, setActiveRatingOrderId] = useState<string | null>(null);
+  const ratings = useProductRatingStore((state) => state.entries);
 
   const loadOrders = useCallback(
     async (targetPage: number) => {
@@ -218,24 +228,10 @@ export function OrdersClient() {
     [user]
   );
 
-  const loadPrompt = useCallback(async () => {
-    if (!user) {
-      setPendingPrompt(null);
-      return;
-    }
-
-    try {
-      const response = await commerceApi.reviews.verifiedPrompt<VerifiedPromptResponse>();
-      setPendingPrompt(response.data);
-    } catch {
-      setPendingPrompt(null);
-    }
-  }, [user]);
-
   useEffect(() => {
     if (!user) {
       setOrders([]);
-      setPendingPrompt(null);
+      setActiveRatingOrderId(null);
       setPagination({ page: 1, limit: ORDERS_PAGE_SIZE, total: 0, totalPages: 0 });
       setPage(1);
       return;
@@ -244,12 +240,8 @@ export function OrdersClient() {
     void loadOrders(page);
   }, [loadOrders, page, user]);
 
-  useEffect(() => {
-    void loadPrompt();
-  }, [loadPrompt]);
-
   if (!hasMounted || isHydrating || !hasHydrated) {
-    return <div className="rounded-xl border border-[var(--line)] bg-white p-8">Loading orders...</div>;
+    return <SessionRetry><LoadingPanel label="Loading orders..." rows={4} /></SessionRetry>;
   }
 
   if (!user) {
@@ -263,7 +255,7 @@ export function OrdersClient() {
   }
 
   if (isLoading && orders.length === 0) {
-    return <div className="rounded-xl border border-[var(--line)] bg-white p-8">Loading your orders...</div>;
+    return <LoadingPanel label="Loading orders..." rows={4} />;
   }
 
   if (errorMessage && orders.length === 0) {
@@ -287,25 +279,44 @@ export function OrdersClient() {
   }
 
   const visiblePages = getVisibleOrderPages(page, pagination.totalPages);
+  const rateableOrders = new Map(orders.map((order) => [order.id, getRateableItems(order)]));
+  const isUnrated = (item: CustomerOrder["items"][number]) => {
+    const entry = ratings[productRatingKey(user.id, item.productId)];
+    return !(entry ? entry.confirmed : item.verifiedReview);
+  };
+  const pendingProducts = new Set<string>();
+  let firstPendingOrderId: string | undefined;
+  for (const [id, items] of rateableOrders) {
+    for (const item of items.filter(isUnrated)) {
+      pendingProducts.add(item.productId);
+      firstPendingOrderId ??= id;
+    }
+  }
+  const activeItems = activeRatingOrderId ? rateableOrders.get(activeRatingOrderId) : undefined;
 
   return (
     <section aria-label="Your orders">
-      {pendingPrompt ? (
-        <Link
-          className="focus-ring mb-4 flex items-center justify-between gap-4 rounded-xl border border-[var(--line)] bg-[var(--mint)]/55 p-4 transition hover:border-[var(--leaf)]"
-          href={`/orders/${encodeURIComponent(pendingPrompt.orderId)}?review=${encodeURIComponent(pendingPrompt.orderItemId)}`}
-        >
+      {firstPendingOrderId ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line)] bg-[var(--mint)]/55 px-4 py-2">
           <div>
-            <p className="text-sm font-semibold">How was your {pendingPrompt.productName}?</p>
-            <p className="mt-1 text-xs text-[var(--muted)]">Rate your verified purchase from its order details.</p>
+            <p className="text-sm font-semibold">{pendingProducts.size} {pendingProducts.size === 1 ? "product" : "products"} awaiting a rating</p>
+            <p className="text-xs text-[var(--muted)]">From orders shown on this page</p>
           </div>
-          <span className="shrink-0 text-sm font-semibold text-[var(--leaf-deep)]">Rate product</span>
-        </Link>
+          <Button type="button" variant="secondary" onClick={() => setActiveRatingOrderId(firstPendingOrderId ?? null)}>Start rating</Button>
+        </div>
       ) : null}
 
       <div className="space-y-4">
-        {orders.map((order) => <OrderListCard key={order.id} order={order} />)}
+        {orders.map((order) => {
+          const items = rateableOrders.get(order.id) ?? [];
+          const pending = items.filter(isUnrated).length;
+          const label = pending === 0 ? "Edit ratings" : items.length === 1 ? "Rate product" : `Rate products (${pending})`;
+          return <OrderListCard key={order.id} order={order} ratingAction={items.length ? { label, open: () => setActiveRatingOrderId(order.id) } : undefined} />;
+        })}
       </div>
+      {activeRatingOrderId && activeItems?.length ? (
+        <ProductRatingDialog key={`${user.id}:${activeRatingOrderId}`} userId={user.id} orderId={activeRatingOrderId} items={activeItems} onClose={() => setActiveRatingOrderId(null)} />
+      ) : null}
 
       <p className="mt-4 text-center text-xs text-[var(--muted)]">
         Showing {orders.length} of {pagination.total} {pagination.total === 1 ? "order" : "orders"}

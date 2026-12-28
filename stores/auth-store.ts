@@ -2,9 +2,10 @@
 
 import { create } from "zustand";
 import {
+  beginAuthContext,
   clearCsrfToken,
   commerceApi,
-  setAccessToken,
+  getAuthContext,
   setAuthInvalidationHandler
 } from "@/services/api";
 import { useCartStore } from "@/stores/cart-store";
@@ -21,72 +22,112 @@ type AuthState = {
   user: AuthUser | null;
   isHydrating: boolean;
   hasHydrated: boolean;
+  sessionError: string | null;
   completeAuth: (params: { user: AuthUser; accessToken: string }) => void;
   hydrateSession: () => Promise<void>;
   logout: () => Promise<void>;
 };
 
-type AuthResponse = {
-  data: {
-    user: AuthUser;
-    accessToken: string;
-  };
-};
+type AuthResponse = { data: { user: AuthUser; accessToken: string } };
 
-let hydrationPromise: Promise<void> | null = null;
+const SESSION_SIGNAL_KEY = "auraville-session-boundary";
+let hydration: { epoch: number; promise: Promise<void> } | null = null;
 
-function resetAuthStateFromInvalidSession() {
-  setAccessToken(null);
-  clearCsrfToken();
+function readSessionSignal(): string | null {
+  try { return typeof window === "undefined" ? null : window.localStorage.getItem(SESSION_SIGNAL_KEY); }
+  catch { return null; }
+}
+
+function signalSession(action: "login" | "logout") {
+  try {
+    // An event marker only: never store tokens, identity or cart contents here.
+    if (typeof window !== "undefined") window.localStorage.setItem(SESSION_SIGNAL_KEY, action + ":" + Date.now() + ":" + Math.random());
+  } catch {
+    // A blocked storage API limits cross-tab propagation, not backend authorization.
+  }
+}
+
+function showGuest() {
   useCartStore.getState().switchToGuestCart();
-  useAuthStore.setState({ user: null, hasHydrated: true, isHydrating: false });
+  useAuthStore.setState({ user: null, hasHydrated: true, isHydrating: false, sessionError: null });
+}
+
+function publishUser({ user, accessToken }: AuthResponse["data"]) {
+  beginAuthContext(user.id, accessToken);
+  // Enter a new cart scope synchronously; its network work is independent of identity readiness.
+  void useCartStore.getState().activateAccountCart(user.id);
+  useAuthStore.setState({ user, hasHydrated: true, isHydrating: false, sessionError: null });
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   isHydrating: false,
   hasHydrated: false,
-  completeAuth: ({ user, accessToken }) => {
-    setAccessToken(accessToken);
-    void useCartStore.getState().activateAccountCart(user.id);
-    set({ user, hasHydrated: true, isHydrating: false });
+  sessionError: null,
+  completeAuth: (identity) => {
+    publishUser(identity);
+    signalSession("login");
   },
-  hydrateSession: async () => {
-    if (hydrationPromise) {
-      await hydrationPromise;
-      return;
+  hydrateSession: () => {
+    const epoch = getAuthContext();
+    if (hydration?.epoch === epoch) return hydration.promise;
+    if (readSessionSignal()?.startsWith("logout:")) {
+      showGuest();
+      return Promise.resolve();
     }
 
-    hydrationPromise = (async () => {
-      set({ isHydrating: true });
+    set({ isHydrating: true, hasHydrated: false, sessionError: null });
+    const promise = (async () => {
       try {
         const response = await commerceApi.auth.refresh<AuthResponse>();
-        setAccessToken(response.data.accessToken);
-        await useCartStore.getState().activateAccountCart(response.data.user.id);
-        set({ user: response.data.user, hasHydrated: true, isHydrating: false });
+        if (getAuthContext() === epoch) publishUser(response.data);
       } catch {
-        setAccessToken(null);
-        useCartStore.getState().switchToGuestCart();
-        set({ user: null, hasHydrated: true, isHydrating: false });
+        if (getAuthContext() !== epoch) return;
+        set({
+          user: null, hasHydrated: false, isHydrating: false,
+          sessionError: "We could not check your session. Please retry."
+        });
       }
     })().finally(() => {
-      hydrationPromise = null;
+      if (hydration?.epoch === epoch) hydration = null;
     });
-
-    await hydrationPromise;
+    hydration = { epoch, promise };
+    return promise;
   },
   logout: async () => {
+    beginAuthContext(null, null);
+    showGuest();
+    signalSession("logout");
+    const epoch = getAuthContext();
     try {
-      await commerceApi.auth.logout<{ data?: { ok?: boolean } }>();
+      await commerceApi.auth.logout();
     } catch {
-      // Clear client session even if server logout fails.
+      // Fail closed in this browser even if the server cannot be reached.
     } finally {
-      setAccessToken(null);
-      clearCsrfToken();
-      useCartStore.getState().switchToGuestCart();
-      set({ user: null, hasHydrated: true, isHydrating: false });
+      if (getAuthContext() === epoch) clearCsrfToken();
     }
   }
 }));
 
-setAuthInvalidationHandler(resetAuthStateFromInvalidSession);
+setAuthInvalidationHandler(reason => {
+  if (reason === "invalid") {
+    showGuest();
+  } else {
+    useCartStore.getState().switchToGuestCart();
+    useAuthStore.setState({
+      user: null, hasHydrated: false, isHydrating: false,
+      sessionError: "We could not confirm your session. Please retry."
+    });
+  }
+});
+
+export function observeSessionChanges(): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== SESSION_SIGNAL_KEY || !event.newValue) return;
+    beginAuthContext(null, null);
+    showGuest();
+    if (event.newValue.startsWith("login:")) void useAuthStore.getState().hydrateSession();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
+}

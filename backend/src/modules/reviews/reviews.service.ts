@@ -5,6 +5,7 @@ import type { AuthenticatedUser } from "../../middleware/auth.middleware";
 import { prisma } from "../../prisma/prisma.service";
 import { sha256 } from "../../utils/hash";
 import { HttpError } from "../../utils/http-error";
+import { hasVerifiedDelivery, purchaseEvidenceSelect } from "../orders/order-integrity";
 import { invalidateProductsListCache } from "../products/products.service";
 import type {
   CreateReviewRequest,
@@ -230,11 +231,14 @@ function getVerifiedRatingKey(userId: string, productId: string): string {
   return userId + ":" + productId;
 }
 
-async function resolveDeliveredOrderItemForVerifiedReview(params: {
+async function resolveDeliveredOrderItemForVerifiedReview(tx: Prisma.TransactionClient, params: {
   userId: string;
   payload: VerifiedRateRequest;
 }) {
-  const order = await prisma.order.findFirst({
+  // Keep the matched order and payment stable through the rating write.
+  await tx.$queryRaw`SELECT o.id FROM "Order" o JOIN "Payment" p ON p."orderId" = o.id
+    WHERE o.id = ${params.payload.orderId} AND o."userId" = ${params.userId} FOR SHARE OF o, p`;
+  const order = await tx.order.findFirst({
     where: {
       id: params.payload.orderId,
       userId: params.userId,
@@ -242,8 +246,8 @@ async function resolveDeliveredOrderItemForVerifiedReview(params: {
     },
     select: {
       id: true,
-      userId: true,
       email: true,
+      ...purchaseEvidenceSelect,
       items: {
         where: {
           id: params.payload.orderItemId
@@ -257,10 +261,10 @@ async function resolveDeliveredOrderItemForVerifiedReview(params: {
     }
   });
 
-  if (!order) {
+  if (!order || !hasVerifiedDelivery(order)) {
     throw new HttpError(
       400,
-      "Only delivered purchases can be rated from this flow.",
+      "Only verified delivered purchases can be rated from this flow.",
       undefined,
       "REVIEW_NOT_ELIGIBLE"
     );
@@ -328,15 +332,11 @@ export async function createVerifiedReviewRating(params: {
   const { user, payload } = params;
 
   await ensureValidProductForReview(payload.productId);
-  const target = await resolveDeliveredOrderItemForVerifiedReview({
-    userId: user.id,
-    payload
-  });
-  const verifiedRatingKey = getVerifiedRatingKey(user.id, target.productId);
-
   const result = await prisma.$transaction(async (tx) => {
     // Serialize ratings for this product before calculating its shared aggregate.
-    await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "id" = ${target.productId} FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "id" = ${payload.productId} FOR UPDATE`;
+    const target = await resolveDeliveredOrderItemForVerifiedReview(tx, { userId: user.id, payload });
+    const verifiedRatingKey = getVerifiedRatingKey(user.id, target.productId);
 
     const review = await tx.review.upsert({
       where: {
@@ -433,11 +433,14 @@ export async function getVerifiedReviewPrompt(user: AuthenticatedUser): Promise<
   const deliveredOrders = await prisma.order.findMany({
     where: {
       userId: user.id,
-      status: "delivered"
+      status: "delivered",
+      fulfillmentStage: "delivered",
+      payment: { is: { status: { in: ["paid", "refunded"] }, razorpayPaymentId: { not: null }, razorpaySignature: { not: null } } }
     },
     select: {
       id: true,
       createdAt: true,
+      ...purchaseEvidenceSelect,
       items: {
         select: {
           id: true,
@@ -465,6 +468,7 @@ export async function getVerifiedReviewPrompt(user: AuthenticatedUser): Promise<
   const seenProductIds = new Set<string>();
 
   for (const order of deliveredOrders) {
+    if (!hasVerifiedDelivery(order)) continue;
     for (const item of order.items) {
       if (seenProductIds.has(item.productId)) continue;
       seenProductIds.add(item.productId);
@@ -522,6 +526,7 @@ export async function createVerifiedReviewFromEmailLink(params: {
       orderItemId: true,
       usedAt: true,
       expiresAt: true,
+      order: { select: purchaseEvidenceSelect },
       product: {
         select: {
           slug: true
@@ -530,7 +535,7 @@ export async function createVerifiedReviewFromEmailLink(params: {
     }
   });
 
-  if (!tokenRecord || tokenRecord.expiresAt < new Date()) {
+  if (!tokenRecord || tokenRecord.expiresAt < new Date() || !hasVerifiedDelivery(tokenRecord.order)) {
     throw new HttpError(400, "Invalid or expired review link", undefined, "INVALID_REVIEW_LINK");
   }
 
@@ -631,11 +636,13 @@ export async function updateVerifiedReviewTextFromEmailLink(params: {
     select: {
       userId: true,
       productId: true,
-      expiresAt: true
+      usedAt: true,
+      expiresAt: true,
+      order: { select: purchaseEvidenceSelect }
     }
   });
 
-  if (!tokenRecord || tokenRecord.expiresAt < new Date()) {
+  if (!tokenRecord || !tokenRecord.usedAt || tokenRecord.expiresAt < new Date() || !hasVerifiedDelivery(tokenRecord.order)) {
     throw new HttpError(400, "Invalid or expired review link", undefined, "INVALID_REVIEW_LINK");
   }
 
@@ -688,7 +695,7 @@ export async function sendDeliveredOrderReviewRequestEmails(orderId: string): Pr
     },
     select: {
       id: true,
-      status: true,
+      ...purchaseEvidenceSelect,
       email: true,
       userId: true,
       items: {
@@ -702,7 +709,7 @@ export async function sendDeliveredOrderReviewRequestEmails(orderId: string): Pr
     }
   });
 
-  if (!order || order.status !== "delivered" || !order.userId || !isValidEmail(order.email)) {
+  if (!order || !hasVerifiedDelivery(order) || order.payment?.status !== "paid" || !order.userId || !isValidEmail(order.email)) {
     return;
   }
 
@@ -832,9 +839,7 @@ export async function listApprovedReviews(query: ListReviewsQuery): Promise<List
         name: true,
         email: true
       },
-      orderBy: {
-        createdAt: "desc"
-      },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       skip: (query.page - 1) * query.limit,
       take: query.limit
     })

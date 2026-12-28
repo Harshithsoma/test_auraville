@@ -17,10 +17,7 @@ export async function createRazorpayOrder(params: {
   const authToken = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString(
     "base64"
   );
-  const normalizedBaseUrl = env.RAZORPAY_API_BASE_URL.replace(/\/+$/, "");
-  const baseWithoutVersion = normalizedBaseUrl.replace(/(?:\/v1)+$/i, "");
-  const apiBaseWithVersion = `${baseWithoutVersion}/v1`;
-  const ordersUrl = `${apiBaseWithVersion}/orders`;
+  const ordersUrl = razorpayApiBase() + "/orders";
 
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), env.EXTERNAL_API_TIMEOUT_MS);
@@ -68,4 +65,27 @@ export async function createRazorpayOrder(params: {
   }
 
   return payload;
+}
+
+function razorpayApiBase(): string {
+  return env.RAZORPAY_API_BASE_URL.replace(/\/+$/, "").replace(/(?:\/v1)+$/i, "") + "/v1";
+}
+
+export async function fetchRazorpayPayment(paymentId: string): Promise<unknown> {
+  const authToken = Buffer.from(env.RAZORPAY_KEY_ID + ":" + env.RAZORPAY_KEY_SECRET).toString("base64");
+  let response: Response;
+  try {
+    response = await fetch(razorpayApiBase() + "/payments/" + encodeURIComponent(paymentId), {
+      headers: { Authorization: "Basic " + authToken },
+      signal: AbortSignal.timeout(env.EXTERNAL_API_TIMEOUT_MS),
+      redirect: "error"
+    });
+    if (response.ok) return await response.json();
+  } catch {
+    throw new HttpError(503, "Payment confirmation is temporarily unavailable", undefined, "PAYMENT_LOOKUP_UNAVAILABLE");
+  }
+  if (response.status === 404) {
+    throw new HttpError(409, "Payment cannot be verified", undefined, "PAYMENT_MISMATCH");
+  }
+  throw new HttpError(503, "Payment confirmation is temporarily unavailable", undefined, "PAYMENT_LOOKUP_UNAVAILABLE");
 }

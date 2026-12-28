@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ApiError, commerceApi } from "@/services/api";
+import { SessionRetry } from "@/components/auth/session-retry";
 import { useAuthStore } from "@/stores/auth-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -685,13 +686,13 @@ export function AuthClient() {
 
   if (!hasHydrated || isHydrating || user) {
     return (
-      <section
+      <SessionRetry><section
         className="mx-auto flex min-h-64 max-w-[440px] items-center justify-center rounded-3xl border border-[var(--line)] bg-white p-8 text-sm text-[var(--muted)]"
         role="status"
         aria-live="polite"
       >
         Checking your account...
-      </section>
+      </section></SessionRetry>
     );
   }
 

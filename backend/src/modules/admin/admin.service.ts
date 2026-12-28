@@ -1,12 +1,16 @@
 import { Prisma } from "@prisma/client";
+import { retrySerializable } from "../../prisma/retry-serializable";
+import { allowedAdminOrderStatuses, fulfillmentStageForStatus, purchaseEvidenceSelect } from "../orders/order-integrity";
 import { prisma } from "../../prisma/prisma.service";
 import { HttpError } from "../../utils/http-error";
+import { getOrderPaymentMethod } from "../payments/payment-method";
 import { invalidateProductsListCache } from "../products/products.service";
 import { sendDeliveredOrderReviewRequestEmails } from "../reviews/reviews.service";
 import type {
   AdminCategoryResponse,
   AdminCouponResponse,
   AdminHomepageSectionResponse,
+  AdminDashboardMetricsResponse,
   AdminOrderDetailResponse,
   AdminOrderSummaryResponse,
   AdminProductResponse,
@@ -29,6 +33,7 @@ import type {
   AdminGetProductByIdValidatedInput,
   AdminGetOrderByIdValidatedInput,
   AdminListCouponsValidatedInput,
+  AdminDashboardMetricsValidatedInput,
   AdminListOrdersValidatedInput,
   AdminListProductsValidatedInput,
   AdminListReviewsValidatedInput,
@@ -740,7 +745,7 @@ export async function adminListProducts(
           orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }]
         }
       },
-      orderBy: [{ updatedAt: "desc" }],
+      orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
       skip: (query.page - 1) * query.limit,
       take: query.limit
     })
@@ -1527,44 +1532,26 @@ export async function adminHardDeleteVariant(params: {
 }
 
 export async function adminListCategories(): Promise<{ data: AdminCategoryResponse[] }> {
-  const categories = await prisma.category.findMany({
-    include: {
-      _count: {
-        select: {
-          products: true
-        }
-      }
-    },
-    orderBy: {
-      name: "asc"
-    }
-  });
+  const [categories, counts] = await Promise.all([
+    prisma.category.findMany({ orderBy: { name: "asc" } }),
+    prisma.product.groupBy({ by: ["categoryId", "isActive"], _count: { _all: true } })
+  ]);
 
-  const activeCounts = await Promise.all(
-    categories.map(async (category) => {
-      const activeProductCount = await prisma.product.count({
-        where: {
-          categoryId: category.id,
-          isActive: true
-        }
-      });
-
-      return {
-        categoryId: category.id,
-        activeProductCount
-      };
-    })
-  );
-
-  const activeCountMap = new Map(activeCounts.map((item) => [item.categoryId, item.activeProductCount]));
+  const countsByCategory = new Map<string, { total: number; active: number }>();
+  for (const row of counts) {
+    const count = countsByCategory.get(row.categoryId) ?? { total: 0, active: 0 };
+    count.total += row._count._all;
+    if (row.isActive) count.active = row._count._all;
+    countsByCategory.set(row.categoryId, count);
+  }
 
   return {
     data: categories.map((category) => ({
       id: category.id,
       name: category.name,
       slug: category.slug,
-      productCount: category._count.products,
-      activeProductCount: activeCountMap.get(category.id) ?? 0,
+      productCount: countsByCategory.get(category.id)?.total ?? 0,
+      activeProductCount: countsByCategory.get(category.id)?.active ?? 0,
       createdAt: category.createdAt.toISOString(),
       updatedAt: category.updatedAt.toISOString()
     }))
@@ -1631,6 +1618,8 @@ export async function adminPatchCategory(params: {
       }
     }
   });
+
+  invalidateProductsListCache();
 
   const activeProductCount = await prisma.product.count({
     where: {
@@ -1733,7 +1722,7 @@ export async function adminListCoupons(
     prisma.coupon.count({ where }),
     prisma.coupon.findMany({
       where,
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       skip: (query.page - 1) * query.limit,
       take: query.limit
     })
@@ -1910,7 +1899,7 @@ export async function adminListReviews(
           }
         }
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       skip: (query.page - 1) * query.limit,
       take: query.limit
     })
@@ -2051,32 +2040,11 @@ type AdminOrderRecord = {
   }>;
 };
 
-function deriveFulfillmentStageFromOrderStatus(
-  status: AdminOrderRecord["status"]
-): AdminOrderRecord["fulfillmentStage"] {
-  switch (status) {
-    case "packed":
-      return "processing";
-    case "shipped":
-      return "shipped";
-    case "out_for_delivery":
-      return "out_for_delivery";
-    case "delivered":
-      return "delivered";
-    case "pending":
-    case "confirmed":
-    case "cancelled":
-    case "payment_failed":
-    default:
-      return "order_placed";
-  }
-}
-
 function mapAdminOrderSummary(order: AdminOrderRecord): AdminOrderSummaryResponse {
   return {
     id: order.id,
     status: order.status,
-    fulfillmentStage: deriveFulfillmentStageFromOrderStatus(order.status),
+    fulfillmentStage: fulfillmentStageForStatus(order.status),
     createdAt: order.createdAt.toISOString(),
     customer: {
       userId: order.userId,
@@ -2101,24 +2069,32 @@ function mapAdminOrderSummary(order: AdminOrderRecord): AdminOrderSummaryRespons
   };
 }
 
-function assertOrderStatusTransition(params: {
-  from: AdminOrderRecord["status"];
-  to: AdminPatchOrderStatusValidatedInput["body"]["status"];
-}): void {
-  const { from, to } = params;
-  if (from === to) return;
+const DASHBOARD_REVENUE_STATUSES: Prisma.OrderWhereInput["status"] = {
+  in: ["confirmed", "packed", "shipped", "out_for_delivery", "delivered"]
+};
+const DASHBOARD_LOW_STOCK_THRESHOLD = 10;
 
-  if (from === "delivered" && (to === "pending" || to === "confirmed")) {
-    throw new HttpError(400, "Unsafe status transition", { from, to }, "INVALID_STATUS_TRANSITION");
-  }
+export async function adminGetDashboardMetrics(
+  query: AdminDashboardMetricsValidatedInput["query"]
+): Promise<AdminDashboardMetricsResponse> {
+  const today = { createdAt: { gte: query.dateFrom, lte: query.dateTo } };
+  const [totalOrders, pendingOrders, todayOrders, revenue, lowStockProducts] = await Promise.all([
+    prisma.order.count(),
+    prisma.order.count({ where: { status: "pending" } }),
+    prisma.order.count({ where: today }),
+    prisma.order.aggregate({
+      where: { ...today, status: DASHBOARD_REVENUE_STATUSES, payment: { is: { status: "paid" } } },
+      _sum: { total: true }
+    }),
+    prisma.product.count({
+      where: {
+        isActive: true,
+        variants: { some: { isActive: true, stock: { lte: DASHBOARD_LOW_STOCK_THRESHOLD } } }
+      }
+    })
+  ]);
 
-  if (from === "cancelled" && (to === "shipped" || to === "out_for_delivery" || to === "delivered")) {
-    throw new HttpError(400, "Unsafe status transition", { from, to }, "INVALID_STATUS_TRANSITION");
-  }
-
-  if (from === "payment_failed" && (to === "shipped" || to === "out_for_delivery" || to === "delivered")) {
-    throw new HttpError(400, "Unsafe status transition", { from, to }, "INVALID_STATUS_TRANSITION");
-  }
+  return { data: { totalOrders, todayOrders, todayRevenue: revenue._sum.total ?? 0, pendingOrders, lowStockProducts } };
 }
 
 export async function adminListOrders(
@@ -2182,9 +2158,7 @@ export async function adminListOrders(
           }
         }
       },
-      orderBy: {
-        createdAt: "desc"
-      },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       skip: (query.page - 1) * query.limit,
       take: query.limit
     })
@@ -2223,17 +2197,12 @@ export async function adminGetOrderById(
       couponDiscount: true,
       gst: true,
       shipping: true,
-      total: true,
-      status: true,
-      fulfillmentStage: true,
+      ...purchaseEvidenceSelect,
       createdAt: true,
       payment: {
         select: {
-          status: true,
-          razorpayOrderId: true,
-          razorpayPaymentId: true,
-          amount: true,
-          currency: true
+          ...purchaseEvidenceSelect.payment.select,
+          rawPayload: true
         }
       },
       items: {
@@ -2264,6 +2233,8 @@ export async function adminGetOrderById(
   return {
     data: {
       ...summary,
+      allowedStatuses: allowedAdminOrderStatuses(order),
+      payment: { ...summary.payment, method: getOrderPaymentMethod(order.payment) },
       couponCode: order.couponCode,
       items: order.items.map((item) => ({
         productId: item.productId,
@@ -2291,56 +2262,50 @@ export async function adminGetOrderById(
 export async function adminPatchOrderStatus(params: {
   route: AdminPatchOrderStatusValidatedInput["params"];
   payload: AdminPatchOrderStatusValidatedInput["body"];
-}): Promise<{ data: { id: string; status: AdminOrderRecord["status"]; fulfillmentStage: AdminOrderRecord["fulfillmentStage"] } }> {
-  const order = await prisma.order.findUnique({
-    where: { id: params.route.id },
-    select: {
-      id: true,
-      status: true
+}) {
+  const { next, newlyDelivered } = await retrySerializable(() => prisma.$transaction(async (tx) => {
+    const order = await tx.order.findUnique({
+      where: { id: params.route.id },
+      select: { id: true, ...purchaseEvidenceSelect }
+    });
+    if (!order) throw new HttpError(404, "Order not found", undefined, "ORDER_NOT_FOUND");
+
+    const requested = params.payload.status;
+    const allowed = allowedAdminOrderStatuses(order);
+    if (requested === order.status) {
+      return {
+        next: { id: order.id, status: order.status, fulfillmentStage: order.fulfillmentStage, allowedStatuses: allowed },
+        newlyDelivered: false
+      };
     }
-  });
-
-  if (!order) {
-    throw new HttpError(404, "Order not found", undefined, "ORDER_NOT_FOUND");
-  }
-
-  assertOrderStatusTransition({
-    from: order.status,
-    to: params.payload.status
-  });
-
-  const updated = await prisma.order.update({
-    where: { id: params.route.id },
-    data: {
-      status: params.payload.status,
-      fulfillmentStage: deriveFulfillmentStageFromOrderStatus(params.payload.status)
-    },
-    select: {
-      id: true,
-      status: true,
-      fulfillmentStage: true
+    if (!allowed.includes(requested)) {
+      throw new HttpError(409, "This transition is not available. Fulfillment requires a confirmed payment and can only move forward.",
+        undefined, "INVALID_STATUS_TRANSITION");
     }
-  });
+    const fulfillmentStage = fulfillmentStageForStatus(requested);
+    await tx.order.update({ where: { id: order.id }, data: { status: requested, fulfillmentStage } });
+    return {
+      next: {
+        id: order.id, status: requested, fulfillmentStage,
+        allowedStatuses: allowedAdminOrderStatuses({ ...order, status: requested, fulfillmentStage })
+      },
+      newlyDelivered: requested === "delivered"
+    };
+  }, { isolationLevel: "Serializable" }));
 
-  if (order.status !== "delivered" && updated.status === "delivered") {
-    void sendDeliveredOrderReviewRequestEmails(updated.id).catch((error) => {
+  if (newlyDelivered) {
+    void sendDeliveredOrderReviewRequestEmails(next.id).catch((error) => {
       if (process.env.NODE_ENV !== "test") {
         // eslint-disable-next-line no-console
         console.error("Delivered review request email dispatch failed", {
-          orderId: updated.id,
+          orderId: next.id,
           name: error instanceof Error ? error.name : "UnknownError"
         });
       }
     });
   }
 
-  return {
-    data: {
-      id: updated.id,
-      status: updated.status,
-      fulfillmentStage: updated.fulfillmentStage
-    }
-  };
+  return { data: next };
 }
 
 export async function adminPatchOrderFulfillmentStage(params: {
@@ -2364,7 +2329,7 @@ export async function adminPatchOrderFulfillmentStage(params: {
   return {
     data: {
       id: order.id,
-      fulfillmentStage: deriveFulfillmentStageFromOrderStatus(order.status)
+      fulfillmentStage: fulfillmentStageForStatus(order.status)
     }
   };
 }

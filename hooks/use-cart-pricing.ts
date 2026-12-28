@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { getCartPricingScope, useCartStore } from "@/stores/cart-store";
+import { getCartPricingScope, pricingMatchesCart, useCartStore } from "@/stores/cart-store";
 import { FREE_SHIPPING_THRESHOLD } from "@/lib/cart-pricing-config";
 
 const PRICING_SYNC_DEBOUNCE_MS = 40;
@@ -45,6 +45,9 @@ export function useCartPricing() {
   const pricing = useCartStore((state) => state.pricing);
   const pricingError = useCartStore((state) => state.pricingError);
   const isPricingLoading = useCartStore((state) => state.isPricingLoading);
+  const accountCartReady = useCartStore((state) => state.accountCartReady);
+  const isAccountCartSyncing = useCartStore((state) => state.isAccountCartSyncing);
+  const cartSyncError = useCartStore((state) => state.cartSyncError);
   const syncPricing = useCartStore((state) => state.syncPricing);
 
   useEffect(() => {
@@ -55,26 +58,16 @@ export function useCartPricing() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [items, promoCode, mode, accountCartUserId, syncPricing]);
+  }, [items, promoCode, mode, accountCartUserId, accountCartReady, syncPricing]);
 
-  const hasFreshBackendPricing = useMemo(() => {
-    if (!pricing || pricingScope !== getCartPricingScope(mode, accountCartUserId)) return false;
-    if (pricing.items.length !== items.length) return false;
-    if ((pricing.summary.promoCode ?? null) !== (promoCode ?? null)) return false;
-
-    return items.every((item) => {
-      const pricedItem = pricing.items.find(
-        (candidate) => candidate.productId === item.productId && candidate.variantId === item.variantId
-      );
-      return Boolean(pricedItem && pricedItem.quantity === item.quantity);
-    });
-  }, [items, pricing, promoCode, pricingScope, mode, accountCartUserId]);
-
-  const summary = pricing?.summary ?? { ...EMPTY_SUMMARY, promoCode };
+  const scopedPricing = pricingScope === getCartPricingScope(mode, accountCartUserId) ? pricing : null;
+  const hasFreshBackendPricing = pricingMatchesCart(scopedPricing, items, promoCode);
+  const summary = scopedPricing?.summary ?? { ...EMPTY_SUMMARY, promoCode };
   const isPricingPending = items.length > 0 && !hasFreshBackendPricing && !pricingError;
+  const canCheckout = accountCartReady && !isAccountCartSyncing && !pricingError && hasFreshBackendPricing;
   const enrichedItems = useMemo(() => {
     const pricingByItem = new Map(
-      pricing?.items.map((item) => [`${item.productId}:${item.variantId}`, item]) ?? []
+      scopedPricing?.items.map((item) => [`${item.productId}:${item.variantId}`, item]) ?? []
     );
 
     return items.map((item) => {
@@ -100,13 +93,18 @@ export function useCartPricing() {
         hasPricingSnapshot: Boolean(pricedItem)
       };
     });
-  }, [items, pricing]);
+  }, [items, scopedPricing]);
 
   return {
     summary,
     enrichedItems,
     pricing,
     pricingError,
+    accountCartReady,
+    isAccountCartSyncing,
+    cartSyncError,
+    canCheckout,
+    syncPricing,
     isPricingLoading,
     isBackendPricing: hasFreshBackendPricing,
     isPricingPending,

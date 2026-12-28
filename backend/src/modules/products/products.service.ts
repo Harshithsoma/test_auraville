@@ -12,8 +12,10 @@ type CachedProductListEntry = {
 };
 
 const productsListCache = new Map<string, CachedProductListEntry>();
+let productsListCacheGeneration = 0;
 
 export function invalidateProductsListCache(): void {
+  productsListCacheGeneration++;
   productsListCache.clear();
 }
 
@@ -119,7 +121,8 @@ function sortVariants(
     const priceDelta = a.price - b.price;
     if (priceDelta !== 0) return priceDelta;
 
-    return a.createdAt.getTime() - b.createdAt.getTime();
+    return a.createdAt.getTime() - b.createdAt.getTime() ||
+      (a.frontendVariantId < b.frontendVariantId ? -1 : a.frontendVariantId > b.frontendVariantId ? 1 : 0);
   });
 }
 
@@ -188,19 +191,11 @@ function mapProduct(
 }
 
 function parseSort(sort: ProductListQuery["sort"]) {
-  if (sort === "price-asc") {
-    return [{ price: "asc" as const }];
-  }
-
-  if (sort === "price-desc") {
-    return [{ price: "desc" as const }];
-  }
-
   if (sort === "newest") {
-    return [{ isNew: "desc" as const }, { createdAt: "desc" as const }];
+    return [{ isNew: "desc" as const }, { createdAt: "desc" as const }, { id: "asc" as const }];
   }
 
-  return [{ popularity: "desc" as const }];
+  return [{ popularity: "desc" as const }, { id: "asc" as const }];
 }
 
 function getListCacheKey(query: ProductListQuery): string {
@@ -322,54 +317,56 @@ function variantContextRankSql(context: "default" | "featured" | "bestSeller"): 
   return Prisma.sql`CASE WHEN true THEN 0 ELSE 0 END`;
 }
 
-function priceSortSql(sort: ProductListQuery["sort"]): Prisma.Sql {
-  if (sort === "price-desc") {
-    return Prisma.sql`COALESCE(display_variant."price", p."price") DESC`;
-  }
-
-  return Prisma.sql`COALESCE(display_variant."price", p."price") ASC`;
+function canonicalPriceOrderBySql(sort: ProductListQuery["sort"]): Prisma.Sql {
+  if (sort === "newest") return Prisma.sql`ORDER BY m."isNew" DESC, m."createdAt" DESC, m."id" ASC`;
+  if (!isPriceSort(sort)) return Prisma.sql`ORDER BY m."popularity" DESC, m."id" ASC`;
+  const priceDirection = sort === "price-desc" ? Prisma.sql`DESC` : Prisma.sql`ASC`;
+  return Prisma.sql`ORDER BY m.stock_rank ASC, m.display_price ${priceDirection}, m."createdAt" DESC, m."id" ASC`;
 }
 
-async function getPriceSortedProductIds(
+async function getCanonicalPricePage(
   query: ProductListQuery,
   context: "default" | "featured" | "bestSeller"
-): Promise<string[]> {
-  const offset = (query.page - 1) * query.limit;
-  const rows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-    SELECT p."id"
-    FROM "Product" p
-    INNER JOIN "Category" c ON c."id" = p."categoryId"
-    LEFT JOIN LATERAL (
-      SELECT pv."price"
-      FROM "ProductVariant" pv
-      WHERE pv."productId" = p."id"
-      ORDER BY
-        ${variantContextRankSql(context)},
-        CASE WHEN pv."isActive" = true AND pv."stock" > 0 THEN 0 WHEN pv."isActive" = true THEN 1 ELSE 2 END,
-        CASE WHEN substring(LOWER(pv."label" || ' ' || pv."unit") FROM '([0-9]+(\\.[0-9]+)?)') IS NULL THEN 1 ELSE 0 END,
-        substring(LOWER(pv."label" || ' ' || pv."unit") FROM '([0-9]+(\\.[0-9]+)?)')::numeric ASC NULLS LAST,
-        pv."sortOrder" ASC,
-        pv."price" ASC,
-        pv."createdAt" ASC
-      LIMIT 1
-    ) display_variant ON true
-    ${buildProductListWhereSql(query)}
-    ORDER BY
-      CASE
-        WHEN EXISTS (SELECT 1 FROM "ProductVariant" vp WHERE vp."productId" = p."id" AND vp."isActive" = true AND vp."stock" > 0) THEN 0
-        WHEN EXISTS (SELECT 1 FROM "ProductVariant" va WHERE va."productId" = p."id" AND va."isActive" = true) THEN 1
-        ELSE 2
-      END ASC,
-      ${priceSortSql(query.sort)},
-      p."createdAt" DESC,
-      p."id" ASC
-    LIMIT ${query.limit} OFFSET ${offset}
-  `);
-
-  return rows.map((row) => row.id);
+) {
+  // Read the matching count and page IDs from the same snapshot, including empty pages.
+  return prisma.$transaction(async tx => {
+    const [page] = await tx.$queryRaw<Array<{ total: number; ids: string[] }>>(Prisma.sql`
+      WITH matching AS MATERIALIZED (
+        SELECT p."id", p."isNew", p."createdAt", p."popularity",
+               COALESCE(display_variant."price", p."price") AS display_price,
+               COALESCE(display_variant.stock_rank, 2) AS stock_rank
+        FROM "Product" p
+        JOIN "Category" c ON c."id" = p."categoryId"
+        LEFT JOIN LATERAL (
+          SELECT pv."price",
+            CASE WHEN pv."isActive" AND pv."stock" > 0 THEN 0 WHEN pv."isActive" THEN 1 ELSE 2 END AS stock_rank
+          FROM "ProductVariant" pv
+          WHERE pv."productId" = p."id"
+          ORDER BY ${variantContextRankSql(context)}, stock_rank ASC,
+            substring(pv."label" || ' ' || pv."unit" FROM '([0-9]+([.][0-9]+)?)')::numeric ASC NULLS LAST,
+            pv."sortOrder" ASC, pv."price" ASC, pv."createdAt" ASC, pv."frontendVariantId" ASC
+          LIMIT 1
+        ) display_variant ON true
+        ${buildProductListWhereSql(query)}
+        ${query.minPrice !== undefined ? Prisma.sql`AND COALESCE(display_variant."price", p."price") >= ${query.minPrice}` : Prisma.empty}
+        ${query.maxPrice !== undefined ? Prisma.sql`AND COALESCE(display_variant."price", p."price") <= ${query.maxPrice}` : Prisma.empty}
+      )
+      SELECT (SELECT count(*)::int FROM matching) AS total,
+        ARRAY(SELECT m."id" FROM matching m ${canonicalPriceOrderBySql(query.sort)}
+          LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}) AS ids
+    `);
+    const ids = page?.ids ?? [];
+    const products = ids.length ? await tx.product.findMany({
+      where: { id: { in: ids } },
+      include: storefrontProductInclude
+    }) : [];
+    const byId = new Map(products.map(product => [product.id, product]));
+    return { total: page?.total ?? 0, products: ids.flatMap(id => byId.get(id) ?? []) };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 
 export async function listProducts(query: ProductListQuery): Promise<ProductListResult> {
+  const cacheGeneration = productsListCacheGeneration;
   const cacheKey = getListCacheKey(query);
   const cached = readListCache(cacheKey);
   if (cached) {
@@ -468,73 +465,19 @@ export async function listProducts(query: ProductListQuery): Promise<ProductList
   };
 
   const context = query.featured ? "featured" : query.bestSeller ? "bestSeller" : "default";
-  const totalPromise = prisma.product.count({ where });
-
-  const productsPromise = isPriceSort(query.sort)
-    ? getPriceSortedProductIds(query, context).then(async (productIds) => {
-        if (productIds.length === 0) {
-          return [];
-        }
-
-        const products = await prisma.product.findMany({
-          where: { id: { in: productIds } },
-          include: {
-            category: { select: { name: true } },
-            images: { select: { url: true, position: true } },
-            variants: {
-              select: {
-                frontendVariantId: true,
-                label: true,
-                price: true,
-                compareAtPrice: true,
-                discountPercent: true,
-                unit: true,
-                stock: true,
-                isFeatured: true,
-                isBestSeller: true,
-                sortOrder: true,
-                isActive: true,
-                createdAt: true
-              },
-              orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }]
-            }
-          }
-        });
-        const productsById = new Map(products.map((product) => [product.id, product]));
-        return productIds.flatMap((productId) => {
-          const product = productsById.get(productId);
-          return product ? [product] : [];
-        });
-      })
-    : prisma.product.findMany({
-        where,
-        include: {
-          category: { select: { name: true } },
-          images: { select: { url: true, position: true } },
-          variants: {
-            select: {
-              frontendVariantId: true,
-              label: true,
-              price: true,
-              compareAtPrice: true,
-              discountPercent: true,
-              unit: true,
-              stock: true,
-              isFeatured: true,
-              isBestSeller: true,
-              sortOrder: true,
-              isActive: true,
-              createdAt: true
-            },
-            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }]
-          }
-        },
-        orderBy: parseSort(query.sort),
-        skip: (query.page - 1) * query.limit,
-        take: query.limit
-      });
-
-  const [total, products] = await Promise.all([totalPromise, productsPromise]);
+  const needsCanonicalPrice = query.minPrice !== undefined || query.maxPrice !== undefined || isPriceSort(query.sort);
+  const { total, products } = needsCanonicalPrice
+    ? await getCanonicalPricePage(query, context)
+    : await Promise.all([
+        prisma.product.count({ where }),
+        prisma.product.findMany({
+          where,
+          include: storefrontProductInclude,
+          orderBy: parseSort(query.sort),
+          skip: (query.page - 1) * query.limit,
+          take: query.limit
+        })
+      ]).then(([total, products]) => ({ total, products }));
 
   const result: ProductListResult = {
     data: products.map((product) => mapProduct(product as unknown as StorefrontProductRecord, context)),
@@ -546,8 +489,99 @@ export async function listProducts(query: ProductListQuery): Promise<ProductList
     }
   };
 
-  writeListCache(cacheKey, result);
+  // An in-flight read must not repopulate the cache with pre-commit stock.
+  if (productsListCacheGeneration === cacheGeneration) writeListCache(cacheKey, result);
   return result;
+}
+
+const storefrontProductInclude = {
+  category: { select: { name: true } },
+  images: { select: { url: true, position: true } },
+  variants: {
+    select: {
+      frontendVariantId: true,
+      label: true,
+      price: true,
+      compareAtPrice: true,
+      discountPercent: true,
+      unit: true,
+      stock: true,
+      isFeatured: true,
+      isBestSeller: true,
+      sortOrder: true,
+      isActive: true,
+      createdAt: true
+    },
+    orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }]
+  }
+} satisfies Prisma.ProductInclude;
+
+type SearchSuggestion = Pick<ProductApiResponse, "id" | "slug" | "name" | "category" | "tagline" | "image">;
+
+async function rankSearchIds(search: string, limit: number): Promise<string[]> {
+  const normalize = (column: Prisma.Sql) => Prisma.sql`LOWER(BTRIM(REGEXP_REPLACE(${column}, '[[:space:]]+', ' ', 'g')))`;
+  const query = search.trim().replace(/\s+/g, " ").toLowerCase();
+  const literal = escapeLikePattern(query);
+  const contains = "%" + literal + "%";
+  const starts = literal + "%";
+  const match = (column: Prisma.Sql, pattern: string) =>
+    Prisma.sql`${normalize(column)} LIKE ${pattern} ESCAPE '\\'`;
+  const score = query
+    ? Prisma.sql`CASE
+        WHEN ${normalize(Prisma.sql`p.name`)} = ${query} THEN 10000
+        WHEN ${match(Prisma.sql`p.name`, starts)} THEN 9000
+        WHEN ${match(Prisma.sql`p.name`, contains)} THEN 8000
+        WHEN EXISTS (SELECT 1 FROM "ProductVariant" v WHERE v."productId"=p.id AND ${match(Prisma.sql`v.label`, contains)}) THEN 6000
+        WHEN ${match(Prisma.sql`c.name`, contains)} THEN 4000
+        WHEN ${match(Prisma.sql`p.description`, contains)} THEN 2000
+        WHEN ${match(Prisma.sql`p.tagline`, contains)} OR ${match(Prisma.sql`p.slug`, contains)} THEN 1000
+        ELSE 0 END`
+    : Prisma.sql`1`;
+  const order = query
+    ? Prisma.sql`candidates.score DESC, variants.availability ASC, merit DESC, LOWER(candidates.name), candidates.id`
+    : Prisma.sql`merit DESC, variants.availability ASC, candidates.popularity DESC, candidates.id`;
+  const rows = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT candidates.id,
+           candidates.popularity + CASE WHEN candidates."isFeatured" OR variants.featured THEN 3 ELSE 0 END
+           + CASE WHEN candidates."isBestSeller" OR variants.best_seller THEN 2 ELSE 0 END
+           + CASE WHEN candidates."reviewCount" > 0 THEN 1 ELSE 0 END AS merit
+    FROM (
+      SELECT p.id, p.name, p.popularity, p."isFeatured", p."isBestSeller", p."reviewCount", ${score} AS score
+      FROM "Product" p JOIN "Category" c ON c.id=p."categoryId"
+      WHERE p."isActive"
+    ) candidates
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(MIN(CASE WHEN v."isActive" AND v.stock>0 THEN 0 WHEN v."isActive" THEN 1 ELSE 2 END),2) AS availability,
+             COALESCE(BOOL_OR(v."isActive" AND v.stock>0 AND v."isFeatured"),false) AS featured,
+             COALESCE(BOOL_OR(v."isActive" AND v.stock>0 AND v."isBestSeller"),false) AS best_seller
+      FROM "ProductVariant" v WHERE v."productId"=candidates.id
+    ) variants
+    WHERE candidates.score>0
+    ORDER BY ${order}
+    LIMIT ${limit}`);
+  return rows.map(row => row.id);
+}
+
+export async function getSearchSuggestions(search: string): Promise<SearchSuggestion[]> {
+  const ids = await rankSearchIds(search, 7);
+  if (!ids.length) return [];
+  const matches = await prisma.product.findMany({
+    where: { id: { in: ids }, isActive: true },
+    select: { id: true, slug: true, name: true, category: { select: { name: true } }, tagline: true, image: true }
+  });
+  const byId = new Map(matches.map(product => [product.id, { ...product, category: product.category.name }]));
+  return ids.flatMap(id => byId.get(id) ?? []);
+}
+
+export async function getSearchResults(search: string): Promise<ProductApiResponse[]> {
+  const ids = await rankSearchIds(search, 24);
+  if (!ids.length) return [];
+  const matches = await prisma.product.findMany({
+    where: { id: { in: ids }, isActive: true },
+    include: storefrontProductInclude
+  });
+  const byId = new Map(matches.map(product => [product.id, mapProduct(product)]));
+  return ids.flatMap(id => byId.get(id) ?? []);
 }
 
 export async function getProductBySlug(slug: string): Promise<ProductApiResponse> {
@@ -556,27 +590,7 @@ export async function getProductBySlug(slug: string): Promise<ProductApiResponse
       slug,
       isActive: true
     },
-    include: {
-      category: { select: { name: true } },
-      images: { select: { url: true, position: true } },
-      variants: {
-        select: {
-          frontendVariantId: true,
-          label: true,
-          price: true,
-          compareAtPrice: true,
-          discountPercent: true,
-          unit: true,
-          stock: true,
-          isFeatured: true,
-          isBestSeller: true,
-          sortOrder: true,
-          isActive: true,
-          createdAt: true
-        },
-        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }]
-      }
-    }
+    include: storefrontProductInclude
   });
 
   if (!product) {

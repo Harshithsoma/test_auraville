@@ -1,3 +1,5 @@
+import type { PaymentMethod } from "../payments/payment-method";
+
 export type AdminProductAvailability = "available" | "coming-soon";
 export type AdminProductLaunchStatus = "active" | "coming-soon";
 
@@ -134,6 +136,16 @@ export type AdminOrderItemResponse = {
   lineTotal: number;
 };
 
+export type AdminDashboardMetricsResponse = {
+  data: {
+    totalOrders: number;
+    todayOrders: number;
+    todayRevenue: number;
+    pendingOrders: number;
+    lowStockProducts: number;
+  };
+};
+
 export type AdminOrderSummaryResponse = {
   id: string;
   status: AdminOrderStatus;
@@ -162,6 +174,8 @@ export type AdminOrderSummaryResponse = {
 };
 
 export type AdminOrderDetailResponse = AdminOrderSummaryResponse & {
+  allowedStatuses: AdminOrderSummaryResponse["status"][];
+  payment: AdminOrderSummaryResponse["payment"] & { method: PaymentMethod | null };
   couponCode: string | null;
   items: AdminOrderItemResponse[];
   shippingAddress: {

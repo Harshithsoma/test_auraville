@@ -37,6 +37,7 @@ export type CheckoutOrderResponse = {
       status: "pending";
       createdAt: string;
     };
+    guestCheckoutToken?: string;
     pricing: {
       subtotal: number;
       promoDiscount: number;

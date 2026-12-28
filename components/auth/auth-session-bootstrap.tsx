@@ -1,19 +1,16 @@
 "use client";
 
 import { useEffect } from "react";
-import { useAuthStore } from "@/stores/auth-store";
+import { observeSessionChanges, useAuthStore } from "@/stores/auth-store";
 
 export function AuthSessionBootstrap() {
-  const hasHydrated = useAuthStore((state) => state.hasHydrated);
   const hydrateSession = useAuthStore((state) => state.hydrateSession);
 
   useEffect(() => {
-    if (hasHydrated) {
-      return;
-    }
-
-    void hydrateSession();
-  }, [hasHydrated, hydrateSession]);
+    const stop = observeSessionChanges();
+    if (!useAuthStore.getState().hasHydrated) void hydrateSession();
+    return stop;
+  }, [hydrateSession]);
 
   return null;
 }

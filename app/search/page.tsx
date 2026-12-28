@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
 import { SearchClient } from "@/components/search/search-client";
-import { fetchProducts } from "@/lib/catalog-api";
-import { products as fallbackProducts } from "@/lib/products";
+import { commerceApi } from "@/services/api";
+import type { Product } from "@/types/product";
 import { sortProductsByName } from "@/lib/product-name-sort";
-import { rankSearchProducts } from "@/lib/search-ranking";
-import { sortStorefrontProducts } from "@/lib/storefront-product-order";
 import { absoluteUrl } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -28,21 +26,15 @@ type SearchPageProps = {
 export default async function SearchPage({ searchParams }: SearchPageProps) {
   const resolvedSearchParams = searchParams ? await searchParams : {};
   const rawSearch = resolvedSearchParams.search;
-  const initialQuery = typeof rawSearch === "string" ? rawSearch.trim() : "";
-  let initialProducts = initialQuery ? [] : sortProductsByName(sortStorefrontProducts(fallbackProducts));
+  const initialQuery = typeof rawSearch === "string" ? rawSearch.trim().slice(0, 80).replace(/\s+/g, " ") : "";
+  let initialProducts: Product[] = [];
+  let initialError = false;
 
   try {
-    const response = await fetchProducts({
-      page: 1,
-      limit: 24,
-      sort: "popular",
-      search: initialQuery || undefined
-    });
-    initialProducts = initialQuery
-      ? rankSearchProducts(response.data, initialQuery, 24)
-      : sortProductsByName(response.data);
+    const response = await commerceApi.products.search<{ data: Product[] }>(initialQuery, "results");
+    initialProducts = initialQuery ? response.data : sortProductsByName(response.data);
   } catch {
-    // Keep query-specific empty state if API is unavailable.
+    initialError = true;
   }
 
   return (
@@ -65,6 +57,8 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
         </div>
       )}
       <SearchClient
+        key={initialQuery}
+        initialError={initialError}
         initialProducts={initialProducts}
         initialQuery={initialQuery}
         showSearchInput={!initialQuery}

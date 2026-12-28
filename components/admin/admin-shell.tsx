@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect } from "react";
 import type { ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { SessionRetry } from "@/components/auth/session-retry";
 import { useAuthStore } from "@/stores/auth-store";
 import { useHasMounted } from "@/hooks/use-has-mounted";
 
@@ -56,7 +57,7 @@ export function AdminShell({ children }: AdminShellProps) {
   if (!hasMounted || isHydrating || !hasHydrated) {
     return (
       <div className="container-page py-12 md:py-16">
-        <div className="rounded-xl border border-[var(--line)] bg-white p-8 shadow-sm">Loading admin workspace...</div>
+        <SessionRetry><div className="rounded-xl border border-[var(--line)] bg-white p-8 shadow-sm">Loading admin workspace...</div></SessionRetry>
       </div>
     );
   }
@@ -134,7 +135,7 @@ export function AdminShell({ children }: AdminShellProps) {
           </nav>
         </aside>
 
-        <main className="min-w-0">{children}</main>
+        <div className="min-w-0" key={user.id}>{children}</div>
       </div>
     </div>
   );

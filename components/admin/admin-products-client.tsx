@@ -1,8 +1,8 @@
 "use client";
 
+import { LoadingPanel } from "@/components/ui/loading-panel";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, commerceApi } from "@/services/api";
-import { invalidateSearchIndex } from "@/lib/search-index-cache";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { formatPrice } from "@/components/ui/price";
@@ -567,6 +567,7 @@ type VariantMutationPayload = {
 
 export function AdminProductsClient() {
   const [products, setProducts] = useState<AdminProduct[]>([]);
+  const listRequestId = useRef(0);
   const [isLoadingList, setIsLoadingList] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [listMessage, setListMessage] = useState<string | null>(null);
@@ -609,6 +610,7 @@ export function AdminProductsClient() {
   }
 
   async function loadProducts(nextPage = page, nextLimit = limit, nextFilters = filters) {
+    const requestId = ++listRequestId.current;
     setIsLoadingList(true);
     setListError(null);
 
@@ -616,16 +618,18 @@ export function AdminProductsClient() {
       const response = await commerceApi.admin.products.list<ListProductsResponse>(
         buildListQuery(nextFilters, nextPage, nextLimit)
       );
+      if (requestId !== listRequestId.current) return;
       setProducts(response.data);
       setPagination(response.pagination);
     } catch (error) {
+      if (requestId !== listRequestId.current) return;
       if (error instanceof ApiError) {
         setListError(error.message);
       } else {
         setListError("Unable to load products right now.");
       }
     } finally {
-      setIsLoadingList(false);
+      if (requestId === listRequestId.current) setIsLoadingList(false);
     }
   }
 
@@ -729,7 +733,6 @@ export function AdminProductsClient() {
           ? `Product "${product.name}" activated successfully.`
           : `Product "${product.name}" deactivated successfully.`
       );
-      invalidateSearchIndex();
       if (editingProductId === product.id) {
         setFormState((current) => ({ ...current, isActive: nextActive }));
       }
@@ -817,7 +820,6 @@ export function AdminProductsClient() {
         }));
         setFormMessage(`Variant "${deleteDialog.variantLabel}" deleted permanently.`);
       }
-      invalidateSearchIndex();
 
       setDeleteDialog(null);
       setDeleteConfirmText("");
@@ -1128,7 +1130,6 @@ function buildProductPatchPayload(effectiveSlug: string) {
         setFormMessage("Product saved successfully.");
       }
 
-      invalidateSearchIndex();
       await loadProducts();
     } catch (error) {
       if (error instanceof ApiError) {
@@ -1364,7 +1365,6 @@ function buildProductPatchPayload(effectiveSlug: string) {
         setFormMessage("Variant saved successfully.");
       }
 
-      invalidateSearchIndex();
       await loadProducts();
     } catch (error) {
       updateVariant(variant.localKey, (current) => ({ ...current, isSaving: false }));
@@ -1415,7 +1415,6 @@ function buildProductPatchPayload(effectiveSlug: string) {
           ? `Variant "${variant.frontendVariantId}" deactivated.`
           : `Variant "${variant.frontendVariantId}" activated.`
       );
-      invalidateSearchIndex();
       await loadProducts();
     } catch (error) {
       updateVariant(variant.localKey, (current) => ({ ...current, isSaving: false }));
@@ -1585,10 +1584,11 @@ function buildProductPatchPayload(effectiveSlug: string) {
           </div>
         ) : null}
 
-        {isLoadingList ? (
-          <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4 text-sm text-[var(--muted)]">
-            Loading products...
-          </div>
+        {isLoadingList && products.length > 0 ? (
+          <p className="sr-only" role="status">Refreshing products...</p>
+        ) : null}
+        {isLoadingList && products.length === 0 ? (
+          <div className="mt-4"><LoadingPanel label="Loading products..." rows={6} /></div>
         ) : products.length === 0 ? (
           <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4 text-sm text-[var(--muted)]">
             No products found for current filters.

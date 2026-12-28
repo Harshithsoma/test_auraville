@@ -142,3 +142,11 @@ export const paymentWebhookRateLimiter = rateLimit({
   legacyHeaders: false,
   message: defaultMessage
 });
+
+export const catalogSearchRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: defaultMessage
+});

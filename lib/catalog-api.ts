@@ -27,6 +27,8 @@ export type ProductsListQuery = {
   limit?: number;
   category?: string;
   search?: string;
+  minPrice?: number;
+  maxPrice?: number;
   featured?: boolean;
   bestSeller?: boolean;
   isNew?: boolean;

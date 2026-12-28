@@ -66,6 +66,8 @@ export function deriveOrderDisplayState({
     return stoppedState("Payment Pending");
   }
 
+  if (paymentStatus !== "paid") return stoppedState("Payment not recorded");
+
   const stage = fulfillmentStageByOrderStatus[orderStatus] ?? fulfillmentStage ?? "order_placed";
   const label = ORDER_FULFILLMENT_STAGES.find((item) => item.key === stage)?.label ?? "Order Placed";
 
@@ -88,5 +90,5 @@ export function getPaymentStatusLabel(
   if (orderStatus === "payment_failed") return "Payment Failed";
   if (orderStatus === "pending") return "Payment Pending";
   if (orderStatus === "cancelled") return "Cancelled";
-  return "Paid";
+  return "Payment not recorded";
 }

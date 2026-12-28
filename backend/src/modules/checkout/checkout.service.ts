@@ -1,5 +1,6 @@
 import { env } from "../../config/env";
 import { createRazorpayOrder } from "../../config/razorpay";
+import { issueGuestCheckoutToken } from "../payments/guest-checkout";
 import { prisma } from "../../prisma/prisma.service";
 import { FREE_SHIPPING_THRESHOLD, SHIPPING_FEE } from "../../utils/pricing";
 import type { AuthenticatedUser } from "../../middleware/auth.middleware";
@@ -48,6 +49,7 @@ function buildOrderResponse(params: {
     total: number;
   };
   items: ValidatedCartItem[];
+  guestCheckoutToken?: string;
   pricing: {
     subtotal: number;
     promoDiscount: number;
@@ -83,6 +85,7 @@ function buildOrderResponse(params: {
         createdAt: params.order.createdAt.toISOString()
       },
       pricing: params.pricing,
+      guestCheckoutToken: params.guestCheckoutToken,
       razorpay: {
         keyId: params.razorpay.keyId,
         orderId: params.razorpay.orderId,
@@ -126,6 +129,7 @@ export async function createCheckoutOrder(params: {
   authUser?: AuthenticatedUser;
 }): Promise<CheckoutOrderResponse> {
   const { payload, authUser } = params;
+  const checkoutStartedAt = new Date();
   const customerEmail = (authUser?.email ?? payload.customer.email).trim().toLowerCase();
 
   const normalizedPromoCode = normalizePromoCode(payload.promoCode);
@@ -172,8 +176,10 @@ export async function createCheckoutOrder(params: {
   const recentCutoff = new Date(Date.now() - 2 * 60 * 1000);
   const incomingSignature = buildCartSignature(validatedItems);
 
-  const recentOrders = await prisma.order.findMany({
+  // Do not issue a fresh guest capability for an existing order based on form fields alone.
+  const recentOrders = authUser ? await prisma.order.findMany({
     where: {
+      userId: authUser.id,
       email: customerEmail,
       status: "pending",
       createdAt: {
@@ -202,7 +208,7 @@ export async function createCheckoutOrder(params: {
       createdAt: "desc"
     },
     take: 5
-  });
+  }) : [];
 
   const duplicate = (recentOrders as RecentDuplicateOrderCandidate[]).find((order) => {
     if (!order.payment || order.payment.status !== "created") return false;
@@ -299,6 +305,7 @@ export async function createCheckoutOrder(params: {
   const createdOrder = await prisma.order.create({
     data: {
       id: orderId,
+      createdAt: checkoutStartedAt,
       userId: authUser?.id,
       email: customerEmail,
       name: payload.customer.name,
@@ -362,6 +369,7 @@ export async function createCheckoutOrder(params: {
     },
     items: validatedItems,
     pricing,
+    guestCheckoutToken: authUser ? undefined : issueGuestCheckoutToken(createdOrder.id, razorpayOrder.id),
     razorpay: {
       keyId: env.RAZORPAY_KEY_ID,
       orderId: razorpayOrder.id,

@@ -1,19 +1,22 @@
 import { BestSellersCarousel } from "@/components/product/best-sellers-carousel";
 import { fetchProducts } from "@/lib/catalog-api";
 
-export async function BestSellersSection() {
-  let bestSellers: Awaited<ReturnType<typeof fetchProducts>>["data"] = [];
-
+export async function loadBestSellers() {
   try {
     const response = await fetchProducts({
       bestSeller: true,
       sort: "popular",
       limit: 12
     });
-    bestSellers = response.data;
+    return response.data;
   } catch {
     // Keep section hidden when API is unavailable to avoid stale bestseller flags.
+    return [];
   }
+}
+
+export async function BestSellersSection({ products }: { products: ReturnType<typeof loadBestSellers> }) {
+  const bestSellers = await products;
 
   if (bestSellers.length === 0) {
     return null;

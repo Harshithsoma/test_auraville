@@ -433,6 +433,18 @@ export const adminDeleteReviewSchema = z.object({
   })
 });
 
+export const adminDashboardMetricsSchema = z.object({
+  body: z.object({}).passthrough(),
+  params: z.object({}).passthrough(),
+  query: z.object({
+    dateFrom: z.string().datetime().transform((value) => new Date(value)),
+    dateTo: z.string().datetime().transform((value) => new Date(value))
+  }).strict().refine((value) => value.dateTo >= value.dateFrom, {
+    path: ["dateTo"],
+    message: "dateTo must be on or after dateFrom"
+  })
+});
+
 export const adminListOrdersSchema = z.object({
   body: z.object({}).passthrough(),
   params: z.object({}).passthrough(),
@@ -537,6 +549,7 @@ export type AdminListReviewsValidatedInput = z.infer<typeof adminListReviewsSche
 export type AdminApproveReviewValidatedInput = z.infer<typeof adminApproveReviewSchema>;
 export type AdminDeleteReviewValidatedInput = z.infer<typeof adminDeleteReviewSchema>;
 
+export type AdminDashboardMetricsValidatedInput = z.infer<typeof adminDashboardMetricsSchema>;
 export type AdminListOrdersValidatedInput = z.infer<typeof adminListOrdersSchema>;
 export type AdminGetOrderByIdValidatedInput = z.infer<typeof adminGetOrderByIdSchema>;
 export type AdminPatchOrderStatusValidatedInput = z.infer<typeof adminPatchOrderStatusSchema>;

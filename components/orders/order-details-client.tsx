@@ -1,13 +1,14 @@
 "use client";
 
+import { LoadingPanel } from "@/components/ui/loading-panel";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { ApiError, commerceApi } from "@/services/api";
+import { SessionRetry } from "@/components/auth/session-retry";
 import { useAuthStore } from "@/stores/auth-store";
 import { useHasMounted } from "@/hooks/use-has-mounted";
 import { Button } from "@/components/ui/button";
-import { Input, Textarea } from "@/components/ui/input";
 import { formatPrice } from "@/components/ui/price";
 import {
   formatDiscount,
@@ -22,41 +23,15 @@ import {
   getShippingPreview,
   orderStatusTone,
   type CustomerOrder,
-  type CustomerOrderItem,
   type OrderDetailResponse
 } from "@/components/orders/order-data";
 import { OrderItemThumbnail } from "@/components/orders/order-item-thumbnail";
 import { OrderTrackingProgress } from "@/components/orders/order-tracking-progress";
+import { getPaymentMethodDisplay } from "@/lib/payment-method-display";
+import { getRateableItems, ProductRatingDialog } from "@/components/orders/product-rating-dialog";
+import { productRatingKey, useProductRatingStore } from "@/stores/product-rating-store";
 
 type DetailSectionKey = "items" | "summary" | "shipping";
-
-type ActiveReviewEditor = {
-  orderItemId: string;
-  productId: string;
-  productName: string;
-  reviewId: string | null;
-  selectedRating: number;
-  subject: string;
-  body: string;
-  textStatus: "NONE" | "PENDING" | "APPROVED" | "REJECTED";
-};
-
-type VerifiedRateResponse = {
-  data: {
-    reviewId: string;
-    message: string;
-  };
-};
-
-type VerifiedTextResponse = {
-  data: {
-    reviewId: string;
-    message: string;
-  };
-};
-
-const REVIEW_SUBJECT_MAX_LENGTH = 80;
-const REVIEW_BODY_MAX_LENGTH = 300;
 
 function DetailIcon({ kind }: { kind: DetailSectionKey }) {
   if (kind === "shipping") {
@@ -201,172 +176,45 @@ function OrderSummaryContent({ order }: { order: CustomerOrder }) {
 }
 
 export function OrderDetailsClient({ orderId }: { orderId: string }) {
+  const ownerId = useAuthStore((state) => state.user?.id);
+  return <OrderDetailsContent key={JSON.stringify([ownerId, orderId])} orderId={orderId} />;
+}
+
+function OrderDetailsContent({ orderId }: { orderId: string }) {
   const searchParams = useSearchParams();
   const requestedReviewItemId = searchParams.get("review");
-  const hasOpenedRequestedReview = useRef(false);
   const hasMounted = useHasMounted();
   const user = useAuthStore((state) => state.user);
   const isHydrating = useAuthStore((state) => state.isHydrating);
   const hasHydrated = useAuthStore((state) => state.hasHydrated);
 
-  const [order, setOrder] = useState<CustomerOrder | null>(null);
+  const [order, setOrder] = useState<OrderDetailResponse["data"] | null>(null);
   const [openSections, setOpenSections] = useState<Record<DetailSectionKey, boolean>>({
     items: true,
     summary: false,
     shipping: false
   });
-  const [activeEditor, setActiveEditor] = useState<ActiveReviewEditor | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [isSavingRating, setIsSavingRating] = useState(false);
-  const [isSavingText, setIsSavingText] = useState(false);
+  const [activeRatingItemId, setActiveRatingItemId] = useState<string | null | undefined>(undefined);
+  const ratings = useProductRatingStore((state) => state.entries);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [reviewMessage, setReviewMessage] = useState("");
 
-  const loadOrder = useCallback(async () => {
-    if (!user) return;
-
-    setIsLoading(true);
-    setErrorMessage(null);
-    try {
-      const response = await commerceApi.orders.byId<OrderDetailResponse>(orderId);
-      setOrder(response.data);
-    } catch (error) {
-      setErrorMessage(error instanceof ApiError ? error.message : "Unable to load this order right now.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [orderId, user]);
-
+  const ownerId = user?.id;
   useEffect(() => {
-    void loadOrder();
-  }, [loadOrder]);
-
-  function openReviewEditor(item: CustomerOrderItem) {
-    setActiveEditor({
-      orderItemId: item.id,
-      productId: item.productId,
-      productName: item.name,
-      reviewId: item.verifiedReview?.reviewId ?? null,
-      selectedRating: item.verifiedReview?.rating ?? 0,
-      subject: item.verifiedReview?.subject ?? "",
-      body: item.verifiedReview?.body ?? "",
-      textStatus: item.verifiedReview?.textStatus ?? "NONE"
-    });
-    setOpenSections((current) => ({ ...current, items: true }));
-    setReviewMessage("");
-  }
-
-  useEffect(() => {
-    if (!order || !requestedReviewItemId || hasOpenedRequestedReview.current) return;
-    const requestedItem = order.items.find((item) => item.id === requestedReviewItemId && item.canRate);
-    if (!requestedItem) return;
-
-    hasOpenedRequestedReview.current = true;
-    setActiveEditor({
-      orderItemId: requestedItem.id,
-      productId: requestedItem.productId,
-      productName: requestedItem.name,
-      reviewId: requestedItem.verifiedReview?.reviewId ?? null,
-      selectedRating: requestedItem.verifiedReview?.rating ?? 0,
-      subject: requestedItem.verifiedReview?.subject ?? "",
-      body: requestedItem.verifiedReview?.body ?? "",
-      textStatus: requestedItem.verifiedReview?.textStatus ?? "NONE"
-    });
-    setOpenSections((current) => ({ ...current, items: true }));
-    setReviewMessage("");
-  }, [order, requestedReviewItemId]);
-
-  function patchProductReview(productId: string, review: CustomerOrderItem["verifiedReview"]) {
-    setOrder((current) =>
-      current
-        ? {
-            ...current,
-            items: current.items.map((item) =>
-              item.productId === productId ? { ...item, verifiedReview: review } : item
-            )
-          }
-        : current
+    if (!ownerId) return;
+    let active = true;
+    void commerceApi.orders.byId<OrderDetailResponse>(orderId).then(
+      response => { if (active) setOrder(response.data); },
+      error => {
+        if (active) setErrorMessage(error instanceof ApiError ? error.message : "Unable to load this order right now.");
+      }
     );
-  }
+    return () => { active = false; };
+  }, [orderId, ownerId]);
 
-  async function submitRating(item: CustomerOrderItem, rating: number) {
-    setIsSavingRating(true);
-    setReviewMessage("");
-    try {
-      const response = await commerceApi.reviews.verifiedRate<
-        VerifiedRateResponse,
-        { orderId: string; orderItemId: string; productId: string; rating: number }
-      >({
-        orderId: order?.id ?? orderId,
-        orderItemId: item.id,
-        productId: item.productId,
-        rating
-      });
-      const nextReview = {
-        reviewId: response.data.reviewId,
-        rating,
-        subject: activeEditor?.subject || null,
-        body: activeEditor?.body ?? "",
-        textStatus: activeEditor?.textStatus ?? "NONE"
-      };
-      patchProductReview(item.productId, nextReview);
-      setActiveEditor((current) =>
-        current
-          ? { ...current, reviewId: response.data.reviewId, selectedRating: rating }
-          : current
-      );
-      setReviewMessage(response.data.message);
-    } catch (error) {
-      setReviewMessage(error instanceof ApiError ? error.message : "Unable to save rating right now.");
-    } finally {
-      setIsSavingRating(false);
-    }
-  }
-
-  async function submitReviewText() {
-    if (!activeEditor?.reviewId) {
-      setReviewMessage("Save a star rating first.");
-      return;
-    }
-
-    if (!activeEditor.subject.trim() && !activeEditor.body.trim()) {
-      setReviewMessage("Write optional subject or review text before saving.");
-      return;
-    }
-
-    setIsSavingText(true);
-    setReviewMessage("");
-    try {
-      const response = await commerceApi.reviews.verifiedText<
-        VerifiedTextResponse,
-        { reviewId: string; subject?: string; body?: string }
-      >({
-        reviewId: activeEditor.reviewId,
-        subject: activeEditor.subject.trim() || undefined,
-        body: activeEditor.body.trim() || undefined
-      });
-
-      const currentItem = order?.items.find((item) => item.productId === activeEditor.productId);
-      patchProductReview(activeEditor.productId, {
-        reviewId: activeEditor.reviewId,
-        rating: activeEditor.selectedRating,
-        subject: activeEditor.subject.trim() || null,
-        body: activeEditor.body.trim() || currentItem?.verifiedReview?.body || "",
-        textStatus: "PENDING"
-      });
-      setReviewMessage(response.data.message);
-      setActiveEditor(null);
-    } catch (error) {
-      setReviewMessage(error instanceof ApiError ? error.message : "Unable to save review text right now.");
-    } finally {
-      setIsSavingText(false);
-    }
-  }
-
-  if (!hasMounted || isHydrating || !hasHydrated || (isLoading && !order)) {
+  if (!hasMounted || isHydrating || !hasHydrated || (user && !errorMessage && !order)) {
     return (
       <div className="container-page py-10">
-        <div className="rounded-xl border border-[var(--line)] bg-white p-8">Loading order details...</div>
+        <SessionRetry><LoadingPanel label="Loading order details..." rows={4} /></SessionRetry>
       </div>
     );
   }
@@ -397,6 +245,14 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
   }
 
   const tracking = deriveTrackingState(order);
+  const paymentMethod = getPaymentMethodDisplay(order.payment?.method, order.payment?.status);
+  const rateableIds = new Set(getRateableItems(order).map((item) => item.id));
+  const requestedProductId = requestedReviewItemId
+    ? order.items.find(item => item.id === requestedReviewItemId)?.productId
+    : undefined;
+  const requestedItemId = order.items.find(item => item.productId === requestedProductId && rateableIds.has(item.id))?.id;
+  const selectedRatingId = activeRatingItemId === undefined ? requestedItemId : activeRatingItemId;
+  const activeItem = order.items.find(item => item.id === selectedRatingId && rateableIds.has(item.id));
   const itemCount = getOrderItemCount(order);
   const previewItems = order.items.filter((item) => Boolean(item.image)).slice(0, 3);
 
@@ -421,8 +277,8 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
 
         <section aria-label="Payment summary" className="grid gap-3 border-b border-[var(--line)] py-5 text-sm sm:grid-cols-3">
           <div>
-            <p className="text-xs uppercase tracking-wide text-[var(--muted)]">Payment method</p>
-            <p className="mt-1 font-semibold">Online payment</p>
+            <p className="text-xs uppercase tracking-wide text-[var(--muted)]">{paymentMethod.heading}</p>
+            <p className="mt-1 font-semibold">{paymentMethod.label}</p>
           </div>
           {order.payment?.provider ? (
             <div className="sm:border-l sm:border-[var(--line)] sm:pl-4">
@@ -444,7 +300,7 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
 
         <div className="grid gap-4 lg:grid-cols-[1.15fr_0.9fr_1fr]">
           <DetailCard
-            isOpen={openSections.items}
+            isOpen={openSections.items || Boolean(activeItem && activeRatingItemId === undefined)}
             onToggle={() => setOpenSections((current) => ({ ...current, items: !current.items }))}
             preview={
               <span className="flex items-center gap-2">
@@ -461,7 +317,8 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
           >
             <ul className="space-y-4">
               {order.items.map((item) => {
-                const isEditing = activeEditor?.orderItemId === item.id;
+                const entry = ratings[productRatingKey(user.id, item.productId)];
+                const review = entry ? entry.confirmed : item.verifiedReview;
                 return (
                   <li className="border-b border-[var(--line)] pb-4 last:border-b-0 last:pb-0" key={item.id}>
                     <div className="flex items-start gap-3">
@@ -471,84 +328,19 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
                           {item.quantity} x {item.name}
                         </Link>
                         <p className="mt-1 break-words text-xs text-[var(--muted)]">{item.variantLabel}</p>
-                        {item.canRate ? (
+                        {rateableIds.has(item.id) ? (
                           <button
                             className="focus-ring mt-2 rounded text-xs font-semibold text-[var(--leaf-deep)] underline"
                             type="button"
-                            onClick={() => openReviewEditor(item)}
+                            onClick={() => setActiveRatingItemId(item.id)}
                           >
-                            {item.verifiedReview ? `Rated ${item.verifiedReview.rating}/5 · Edit rating` : "Rate this product"}
+                            {review ? `Rated ${review.rating}/5 · Edit rating` : "Rate product"}
                           </button>
                         ) : null}
                       </div>
                       <span className="shrink-0 text-sm font-semibold">{formatPrice(item.unitPrice * item.quantity)}</span>
                     </div>
 
-                    {isEditing ? (
-                      <div className="mt-3 rounded-lg border border-[var(--line)] bg-white p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
-                            Rate this product
-                          </p>
-                          {activeEditor.textStatus !== "NONE" ? (
-                            <span className="rounded-full bg-[var(--mint)] px-2 py-1 text-[10px] font-semibold uppercase text-[var(--leaf-deep)]">
-                              Text {activeEditor.textStatus.toLowerCase()}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="mt-2 flex items-center gap-2">
-                          {Array.from({ length: 5 }).map((_, index) => {
-                            const rating = index + 1;
-                            return (
-                              <button
-                                aria-label={`Rate ${rating} stars`}
-                                className={`focus-ring text-2xl leading-none ${
-                                  rating <= activeEditor.selectedRating ? "text-[var(--gold)]" : "text-[var(--line)]"
-                                }`}
-                                disabled={isSavingRating}
-                                key={rating}
-                                type="button"
-                                onClick={() => void submitRating(item, rating)}
-                              >
-                                ★
-                              </button>
-                            );
-                          })}
-                        </div>
-                        <label className="mt-3 block">
-                          <span className="text-xs font-semibold">Subject (optional)</span>
-                          <Input
-                            className="mt-1"
-                            maxLength={REVIEW_SUBJECT_MAX_LENGTH}
-                            value={activeEditor.subject}
-                            onChange={(event) =>
-                              setActiveEditor((current) => current ? { ...current, subject: event.target.value } : current)
-                            }
-                          />
-                        </label>
-                        <label className="mt-3 block">
-                          <span className="text-xs font-semibold">Tell us more about your experience (optional)</span>
-                          <Textarea
-                            className="mt-1 min-h-20"
-                            maxLength={REVIEW_BODY_MAX_LENGTH}
-                            value={activeEditor.body}
-                            onChange={(event) =>
-                              setActiveEditor((current) => current ? { ...current, body: event.target.value } : current)
-                            }
-                          />
-                        </label>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <Button
-                            disabled={isSavingText || !activeEditor.reviewId}
-                            type="button"
-                            onClick={() => void submitReviewText()}
-                          >
-                            {isSavingText ? "Submitting..." : "Submit Review"}
-                          </Button>
-                          <Button type="button" variant="secondary" onClick={() => setActiveEditor(null)}>Skip</Button>
-                        </div>
-                      </div>
-                    ) : null}
                   </li>
                 );
               })}
@@ -590,8 +382,8 @@ export function OrderDetailsClient({ orderId }: { orderId: string }) {
           </DetailCard>
         </div>
 
-        {reviewMessage ? (
-          <p className="mt-4 text-sm font-semibold text-[var(--leaf-deep)]" role="status" aria-live="polite">{reviewMessage}</p>
+        {activeItem ? (
+          <ProductRatingDialog key={`${user.id}:${activeItem.id}`} userId={user.id} orderId={order.id} items={[activeItem]} onClose={() => setActiveRatingItemId(null)} />
         ) : null}
         {errorMessage ? (
           <p className="mt-4 text-sm font-semibold text-[var(--coral)]" role="status">{errorMessage}</p>

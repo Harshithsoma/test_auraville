@@ -215,7 +215,7 @@ export function BestSellersCarousel({ products }: { products: Product[] }) {
                   }
                 }}
               >
-                <BestSellerCard priority={index < clampedVisibleCards} product={product} />
+                <BestSellerCard product={product} />
               </div>
             ))}
           </div>

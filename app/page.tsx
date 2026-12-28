@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import nextDynamic from "next/dynamic";
 import { AnnouncementBar } from "@/components/sections/announcement-bar";
-import { BestSellersSection } from "@/components/sections/best-sellers";
+import { BestSellersSection, loadBestSellers } from "@/components/sections/best-sellers";
 import { BrandStoryImage } from "@/components/sections/brand-story-image";
 import { DoYouKnowSection } from "@/components/sections/do-you-know";
 import { FaqSection } from "@/components/sections/faq-section";
 import { FeaturedCoreProduct } from "@/components/sections/featured-core-product";
-import { FeaturedProducts } from "@/components/sections/featured-products";
+import { FeaturedProducts, loadFeaturedProducts } from "@/components/sections/featured-products";
 import { Hero } from "@/components/sections/hero";
 import { ScrollingBanner } from "@/components/sections/scrolling-banner";
 import { UspFeatures } from "@/components/sections/usp-features";
@@ -70,7 +70,10 @@ function sortedActiveFaq(items: Array<{ q: string; a: string; isActive?: boolean
 }
 
 export default async function HomePage() {
-  const sections = await fetchHomepageSections();
+  const sectionsRequest = fetchHomepageSections();
+  const featuredProducts = loadFeaturedProducts();
+  const bestSellers = loadBestSellers();
+  const sections = await sectionsRequest;
   const byKey = sectionMap(sections);
 
   const hero = byKey.get("hero");
@@ -144,13 +147,13 @@ export default async function HomePage() {
       ) : (
         <UspFeatures />
       )}
-      <FeaturedProducts />
+      <FeaturedProducts products={featuredProducts} />
       {announcementMode === "hidden" ? null : announcementMode === "custom" ? (
         <AnnouncementBar items={announcementItems} />
       ) : (
         <AnnouncementBar />
       )}
-      <BestSellersSection />
+      <BestSellersSection products={bestSellers} />
       {featuredCoreMode === "hidden" ? null : featuredCoreMode === "custom" ? (
         <FeaturedCoreProduct
           body={featuredCore?.body ?? undefined}

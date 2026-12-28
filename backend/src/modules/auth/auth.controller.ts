@@ -173,6 +173,20 @@ export const forgotPasswordResetController: RequestHandler = async (req, res, ne
   }
 };
 
+export const requireRefreshCookie: RequestHandler = (req, _res, next) => {
+  // No session to protect when its cookie is absent. An actual refresh still requires CSRF.
+  const candidates = getCookieCandidates({
+    cookieHeader: readCookieHeader(req.headers.cookie as string | string[] | undefined),
+    cookieName: env.REFRESH_COOKIE_NAME,
+    parsedCookieValue: req.cookies?.[env.REFRESH_COOKIE_NAME] as string | undefined
+  });
+  if (candidates.length === 0) {
+    next(new HttpError(401, "Unauthorized"));
+    return;
+  }
+  next();
+};
+
 export const refreshController: RequestHandler = async (req, res, next) => {
   try {
     const _validated = req as unknown as RefreshValidatedInput;

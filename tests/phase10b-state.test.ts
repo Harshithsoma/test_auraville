@@ -103,7 +103,8 @@ test("payment and fulfillment status precedence is consistent", () => {
     ["confirmed", "paid", "Order Placed"], ["packed", "paid", "Processing"],
     ["shipped", "paid", "Shipped"], ["out_for_delivery", "paid", "Out for Delivery"],
     ["delivered", "paid", "Delivered"], ["cancelled", "paid", "Cancelled"],
-    ["cancelled", "refunded", "Refunded"]
+    ["cancelled", "refunded", "Refunded"], ["delivered", null, "Payment not recorded"],
+    ["delivered", "created", "Payment Pending"], ["delivered", "failed", "Payment Failed"]
   ] as const;
   for (const [orderStatus, paymentStatus, label] of cases) {
     assert.equal(deriveOrderDisplayState({ orderStatus, paymentStatus }).label, label);
@@ -122,9 +123,9 @@ test("guest pricing is revalidated after an unchanged account-cart merge", async
   };
   try {
     await useCartStore.getState().syncPricing();
-    const previous = useCartStore.getState().pricing;
+    assert.ok(useCartStore.getState().pricing);
     await useCartStore.getState().activateAccountCart("customer-a");
-    assert.equal(useCartStore.getState().pricing, previous);
+    assert.equal(useCartStore.getState().pricing, null);
     await useCartStore.getState().syncPricing();
     assert.equal(pricingRequests, 2);
     assert.equal(useCartStore.getState().pricingScope, "account:customer-a");

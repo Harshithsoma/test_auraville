@@ -1,8 +1,7 @@
+import { parseShopFilters, SHOP_PAGE_SIZE, type ShopQueryParams } from "@/lib/shop-filters";
 import type { Metadata } from "next";
 import { ProductGridClient } from "@/components/product/product-grid-client";
-import { categories as fallbackCategories, products as fallbackProducts } from "@/lib/products";
 import { fetchCategories, fetchProducts } from "@/lib/catalog-api";
-import { sortStorefrontProducts } from "@/lib/storefront-product-order";
 import { absoluteUrl, defaultShareImageUrl } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -29,39 +28,15 @@ export const metadata: Metadata = {
 };
 
 export const dynamic = "force-dynamic";
-const isProduction = process.env.NODE_ENV === "production";
-
-export default async function ProductsPage() {
-  let initialProducts = isProduction ? [] : sortStorefrontProducts(fallbackProducts);
-  let initialCategories = isProduction ? [] : fallbackCategories;
-  let initialTotalPages = 1;
-  let initialTotal = initialProducts.length;
-
-  try {
-    const [productsResponse, categoriesResponse] = await Promise.all([
-      fetchProducts({ page: 1, limit: 12, sort: "newest" }),
-      fetchCategories()
-    ]);
-
-    initialProducts = productsResponse.data;
-    initialTotalPages = productsResponse.pagination.totalPages;
-    initialTotal = productsResponse.pagination.total;
-
-    if (categoriesResponse.data.length > 0) {
-      initialCategories = categoriesResponse.data;
-    }
-  } catch {
-    if (!isProduction) {
-      initialProducts = sortStorefrontProducts(fallbackProducts);
-      initialCategories = fallbackCategories;
-      initialTotalPages = 1;
-      initialTotal = fallbackProducts.length;
-    }
-  }
-
-  const prices = initialProducts.map((product) => product.price);
-  const minPrice = prices.length > 0 ? Math.min(...prices) : 0;
-  const maxPrice = prices.length > 0 ? Math.max(...prices) : 0;
+export default async function ProductsPage({ searchParams }: { searchParams: Promise<ShopQueryParams> }) {
+  const params = await searchParams;
+  const { filters, error } = parseShopFilters(params);
+  const [products, categories] = await Promise.allSettled([
+    error ? Promise.resolve(null) : fetchProducts({ ...filters, page: 1, limit: SHOP_PAGE_SIZE }),
+    fetchCategories()
+  ]);
+  const result = products.status === "fulfilled" ? products.value : null;
+  const loadError = error ?? (products.status === "rejected" ? "Unable to load products right now." : undefined);
 
   return (
     <div className="container-page py-12 md:py-16">
@@ -76,12 +51,11 @@ export default async function ProductsPage() {
       </div>
       <div className="mt-10">
         <ProductGridClient
-          initialCategories={initialCategories}
-          initialProducts={initialProducts}
-          initialTotal={initialTotal}
-          initialTotalPages={initialTotalPages}
-          maxPrice={maxPrice}
-          minPrice={minPrice}
+          key={JSON.stringify(params)}
+          filters={filters}
+          initialCategories={categories.status === "fulfilled" ? categories.value.data : []}
+          initial={result}
+          initialError={loadError}
         />
       </div>
     </div>

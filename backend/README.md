@@ -30,7 +30,7 @@ cp .env.example .env
 - Razorpay: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_API_BASE_URL`, `RAZORPAY_WEBHOOK_SECRET`
 - External API timeout: `EXTERNAL_API_TIMEOUT_MS`
 
-Do not commit real secrets.
+Do not commit real secrets. Use an explicit disposable local DATABASE_URL for development and tests and verify its host and database name before connecting or seeding. A file named .env.test is not automatically selected.
 
 ## Install
 
@@ -81,23 +81,14 @@ npm run dev
 - Security:
   - `helmet()` enabled
   - strict CORS allowlist uses `FRONTEND_URL` plus optional `CORS_ORIGINS`
-  - refresh token cookie is `httpOnly`, `secure` in production, and `sameSite=none` in production
+  - refresh token cookie is `httpOnly`, `secure` in production, and `sameSite=lax`; the existing production frontend and API are same-site
   - CSRF protection enforced on cookie-based `/auth/refresh` and `/auth/logout` via `X-CSRF-Token` matched to CSRF cookie
   - rate limiting enabled globally and on sensitive routes
   - all `/admin/*` routes require `requireAuth + requireAdmin`
   - Razorpay webhook route uses raw body parser before `express.json`
 
-- Deployment order:
-  1. Set all required environment variables
-  2. Run `npm run prisma:generate`
-  3. Run `npm run prisma:migrate:deploy`
-  4. Optionally run `npm run prisma:seed` (only where appropriate)
-  5. Run `npm run build`
-  6. Run `npm run start`
-
-- Current prerequisite:
-  - `prisma/migrations` is not committed yet in this workspace.
-  - Before production deploy, run `npm run prisma:migrate:dev -- --name init` (or appropriate migration name) and commit generated `prisma/migrations/*`.
+- Migrations are committed in `prisma/migrations`. Do not create an initial migration against an existing database, run development migration commands remotely, or seed a production database as a routine deployment step.
+- Production release requires explicit approval: confirm the target and migration status, verify backups/restore, apply only the reviewed committed migrations using `prisma:migrate:deploy` at the approved step, then follow the candidate release and rollback plan in [production readiness](../docs/PRODUCTION_READINESS.md).
 
 ## Health Check
 

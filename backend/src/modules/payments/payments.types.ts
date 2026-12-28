@@ -3,20 +3,15 @@ export type PaymentVerifyRequest = {
   razorpayOrderId: string;
   razorpayPaymentId: string;
   razorpaySignature: string;
+  guestCheckoutToken?: string;
 };
 
 export type PaymentVerifyResponse = {
   data: {
     orderId: string;
-    status: "confirmed";
+    status: "confirmed" | "packed" | "shipped" | "out_for_delivery" | "delivered";
     paymentStatus: "paid";
-  };
-};
-
-export type PaymentVerifyDuplicateResponse = {
-  error: {
-    code: "PAYMENT_ALREADY_CONFIRMED";
-    message: string;
+    cartReconciled: boolean;
   };
 };
 

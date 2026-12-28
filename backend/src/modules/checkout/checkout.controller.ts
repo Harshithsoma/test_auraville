@@ -11,6 +11,7 @@ export const createCheckoutOrderController: RequestHandler = async (req, res, ne
       authUser: req.authUser
     });
 
+    res.set("Cache-Control", "private, no-store");
     res.status(200).json(result);
   } catch (error) {
     next(error);

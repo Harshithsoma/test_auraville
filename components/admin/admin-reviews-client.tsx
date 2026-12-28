@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { LoadingPanel } from "@/components/ui/loading-panel";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, commerceApi } from "@/services/api";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
@@ -75,6 +76,7 @@ export function AdminReviewsClient() {
   const [limit, setLimit] = useState(20);
   const [reviews, setReviews] = useState<AdminReview[]>([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
+  const listRequestId = useRef(0);
   const [isLoading, setIsLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -92,21 +94,24 @@ export function AdminReviewsClient() {
   );
 
   const loadReviews = useCallback(async () => {
+    const requestId = ++listRequestId.current;
     setIsLoading(true);
     setListError(null);
 
     try {
       const response = await commerceApi.admin.reviews.list<ListReviewsResponse>(query);
+      if (requestId !== listRequestId.current) return;
       setReviews(response.data);
       setPagination(response.pagination);
     } catch (error) {
+      if (requestId !== listRequestId.current) return;
       if (error instanceof ApiError) {
         setListError(error.message);
       } else {
         setListError("Unable to load reviews.");
       }
     } finally {
-      setIsLoading(false);
+      if (requestId === listRequestId.current) setIsLoading(false);
     }
   }, [query]);
 
@@ -242,11 +247,12 @@ export function AdminReviewsClient() {
         </div>
       ) : null}
 
-      {isLoading ? (
-        <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4 text-sm text-[var(--muted)]">
-          Loading reviews...
-        </div>
-      ) : reviews.length === 0 ? (
+      {isLoading && reviews.length > 0 ? (
+          <p className="sr-only" role="status">Refreshing reviews...</p>
+        ) : null}
+        {isLoading && reviews.length === 0 ? (
+          <div className="mt-4"><LoadingPanel label="Loading reviews..." rows={4} /></div>
+        ) : reviews.length === 0 ? (
         <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4 text-sm text-[var(--muted)]">
           No reviews found for current filters.
         </div>

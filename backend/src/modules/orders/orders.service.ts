@@ -1,5 +1,7 @@
 import { prisma } from "../../prisma/prisma.service";
 import { HttpError } from "../../utils/http-error";
+import { hasVerifiedDelivery, purchaseEvidenceSelect } from "./order-integrity";
+import { getOrderPaymentMethod } from "../payments/payment-method";
 import type {
   CustomerOrderPaymentView,
   CustomerOrderPricingView,
@@ -21,6 +23,7 @@ type OrderItemRecord = {
   variantLabel: string;
   unitPrice: number;
   quantity: number;
+  product: { isActive: boolean };
 };
 
 type OrderSnapshotRecord = {
@@ -74,7 +77,7 @@ function mapOrderItems(
       variantLabel: item.variantLabel,
       unitPrice: item.unitPrice,
       quantity: item.quantity,
-      canRate: isDelivered && isFirstProductOccurrence,
+      canRate: isDelivered && isFirstProductOccurrence && item.product.isActive,
       verifiedReview: review
         ? {
             reviewId: review.id,
@@ -135,12 +138,7 @@ const orderSnapshotSelect = {
   couponDiscount: true,
   gst: true,
   shipping: true,
-  total: true,
-  payment: {
-    select: {
-      status: true
-    }
-  }
+  ...purchaseEvidenceSelect
 } as const;
 
 export async function listUserOrders(params: {
@@ -160,8 +158,6 @@ export async function listUserOrders(params: {
       select: {
         id: true,
         email: true,
-        status: true,
-        fulfillmentStage: true,
         createdAt: true,
         ...orderSnapshotSelect,
         items: {
@@ -174,16 +170,15 @@ export async function listUserOrders(params: {
             variantId: true,
             variantLabel: true,
             unitPrice: true,
-            quantity: true
+            quantity: true,
+            product: { select: { isActive: true } }
           },
           orderBy: {
             createdAt: "asc"
           }
         }
       },
-      orderBy: {
-        createdAt: "desc"
-      },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       skip: (query.page - 1) * query.limit,
       take: query.limit
     })
@@ -192,7 +187,7 @@ export async function listUserOrders(params: {
   const deliveredProductIds = Array.from(
     new Set(
       orders
-        .filter((order) => order.status === "delivered")
+        .filter((order) => hasVerifiedDelivery(order))
         .flatMap((order) => order.items.map((item) => item.productId))
     )
   );
@@ -238,7 +233,7 @@ export async function listUserOrders(params: {
     data: orders.map((order) => ({
       id: order.id,
       email: order.email,
-      items: mapOrderItems(order.items, reviewsByProductId, order.status === "delivered"),
+      items: mapOrderItems(order.items, reviewsByProductId, hasVerifiedDelivery(order)),
       pricing: mapOrderPricing(order as OrderSnapshotRecord),
       shippingAddress: mapShippingAddress(order as OrderSnapshotRecord),
       payment: mapPayment((order as OrderSnapshotRecord).payment),
@@ -270,10 +265,9 @@ export async function getUserOrderById(params: {
     select: {
       id: true,
       email: true,
-      status: true,
-      fulfillmentStage: true,
       createdAt: true,
       ...orderSnapshotSelect,
+      payment: { select: { ...purchaseEvidenceSelect.payment.select, rawPayload: true } },
       items: {
         select: {
           id: true,
@@ -284,7 +278,8 @@ export async function getUserOrderById(params: {
           variantId: true,
           variantLabel: true,
           unitPrice: true,
-          quantity: true
+          quantity: true,
+          product: { select: { isActive: true } }
         },
         orderBy: {
           createdAt: "asc"
@@ -338,10 +333,12 @@ export async function getUserOrderById(params: {
     data: {
       id: order.id,
       email: order.email,
-      items: mapOrderItems(order.items, reviewsByProductId, order.status === "delivered"),
+      items: mapOrderItems(order.items, reviewsByProductId, hasVerifiedDelivery(order)),
       pricing: mapOrderPricing(order as OrderSnapshotRecord),
       shippingAddress: mapShippingAddress(order as OrderSnapshotRecord),
-      payment: mapPayment((order as OrderSnapshotRecord).payment),
+      payment: order.payment
+        ? { provider: "Razorpay", status: order.payment.status, method: getOrderPaymentMethod(order.payment) }
+        : null,
       status: order.status,
       fulfillmentStage: order.fulfillmentStage,
       createdAt: order.createdAt.toISOString()

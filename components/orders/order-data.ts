@@ -57,7 +57,7 @@ export type OrdersListResponse = {
 };
 
 export type OrderDetailResponse = {
-  data: CustomerOrder;
+  data: CustomerOrder & { payment: (NonNullable<CustomerOrderPayment> & { method?: string | null }) | null };
 };
 
 export const ORDER_TRACKING_STAGES = ORDER_FULFILLMENT_STAGES;

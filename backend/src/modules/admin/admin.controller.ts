@@ -3,6 +3,7 @@ import {
   adminApproveReview,
   adminCreateCoupon,
   adminCreateCategory,
+  adminGetDashboardMetrics,
   adminGetOrderById,
   adminCreateProduct,
   adminCreateVariant,
@@ -46,6 +47,7 @@ import type {
   AdminHardDeleteVariantValidatedInput,
   AdminGetProductByIdValidatedInput,
   AdminListCouponsValidatedInput,
+  AdminDashboardMetricsValidatedInput,
   AdminListOrdersValidatedInput,
   AdminListProductsValidatedInput,
   AdminListReviewsValidatedInput,
@@ -57,6 +59,16 @@ import type {
   AdminPatchProductValidatedInput,
   AdminPatchVariantValidatedInput
 } from "./admin.validation";
+
+export const adminGetDashboardMetricsController: RequestHandler = async (req, res, next) => {
+  try {
+    const { query } = req as unknown as AdminDashboardMetricsValidatedInput;
+    const result = await adminGetDashboardMetrics(query);
+    res.set("Cache-Control", "private, no-store").status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
 
 export const adminListProductsController: RequestHandler = async (req, res, next) => {
   try {

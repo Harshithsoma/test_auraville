@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuthStore } from "@/stores/auth-store";
 import { getCartCount, useCartStore } from "@/stores/cart-store";
+import { SessionRetry } from "@/components/auth/session-retry";
 import { useCartPricing } from "@/hooks/use-cart-pricing";
 import { useHasMounted } from "@/hooks/use-has-mounted";
 import { formatPrice } from "@/components/ui/price";
@@ -25,6 +26,8 @@ export function CartDrawer() {
   const hasMounted = useHasMounted();
   const pathname = usePathname();
   const user = useAuthStore((state) => state.user);
+  const authReady = useAuthStore(state => state.hasHydrated);
+  const retryCart = useCartStore(state => state.retryAccountCart);
 
   const items = useCartStore((state) => state.items);
   const isDrawerOpen = useCartStore((state) => state.isDrawerOpen);
@@ -39,7 +42,7 @@ export function CartDrawer() {
   const clearPromoCode = useCartStore((state) => state.clearPromoCode);
   const consumeCartNotice = useCartStore((state) => state.consumeCartNotice);
   const pushCartNotice = useCartStore((state) => state.pushCartNotice);
-  const { summary, enrichedItems, pricingError, isPricingLoading, isPricingPending, isBackendPricing, shippingProgress } = useCartPricing();
+  const { summary, enrichedItems, pricingError, isPricingLoading, isPricingPending, isBackendPricing, shippingProgress, canCheckout, accountCartReady, cartSyncError, isAccountCartSyncing, syncPricing } = useCartPricing();
 
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
   const drawerHistoryActiveRef = useRef(false);
@@ -249,7 +252,9 @@ export function CartDrawer() {
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 py-3 sm:px-5">
-          {drawerItems.length === 0 ? (
+          {!authReady || !accountCartReady ? (
+            <SessionRetry><div role="status" className="p-4 text-sm">{cartSyncError ?? "Loading cart..."}{cartSyncError ? <button type="button" className="ml-2 underline" onClick={() => void retryCart()}>Retry cart</button> : null}</div></SessionRetry>
+          ) : drawerItems.length === 0 ? (
             <div className="rounded-lg border border-[var(--line)] bg-[var(--mint)] px-4 py-7 text-center">
               <p className="text-base font-semibold">Your cart is empty</p>
               <p className="mt-2 text-sm text-[var(--muted)]">Add products from our best sellers to continue.</p>
@@ -447,20 +452,26 @@ export function CartDrawer() {
               {summary.totalSavings > 0 ? <p className="text-[var(--leaf)]">You saved {formatPrice(summary.totalSavings)}</p> : null}
               {!isBackendPricing ? (
                 <div className="rounded border border-[var(--line)] bg-white px-2 py-1 text-[11px] text-[var(--muted)]">
-                  Live pricing unavailable. Showing local estimate.
+                  {isPricingPending || isAccountCartSyncing ? "Updating cart. The last confirmed prices are shown when available." : "Current totals are not confirmed."}
                 </div>
               ) : null}
             </div>
           ) : null}
 
+          {cartSyncError && accountCartReady ? <p role="status" className="mt-2 text-xs text-[var(--coral)]">{cartSyncError}</p> : null}
+          {pricingError && accountCartReady ? <button type="button" className="mt-2 text-xs underline" onClick={() => void syncPricing()}>Retry prices</button> : null}
           <Link
             className={`focus-ring mt-3 inline-flex h-12 w-full items-center justify-center rounded-lg text-sm font-semibold transition active:scale-[0.98] ${
-              items.length === 0 || hasUnavailableItems || isPricingPending
+              !authReady || !canCheckout || hasUnavailableItems || items.length === 0
                 ? "pointer-events-none border border-[var(--line)] bg-[var(--mint)] text-[var(--muted)]"
                 : "border border-[#d7a72f] bg-[#f7c948] text-[#173322] shadow-sm hover:bg-[#f3ba38] hover:text-[#102519]"
             }`}
             href={user ? "/checkout" : "/auth"}
-            onClick={closeDrawerForNavigation}
+            aria-disabled={!authReady || !canCheckout || hasUnavailableItems || items.length === 0}
+            onClick={event => {
+              if (!authReady || !canCheckout || hasUnavailableItems || !items.length) { event.preventDefault(); return; }
+              closeDrawerForNavigation();
+            }}
           >
             {items.length === 0
               ? "Add products to continue"

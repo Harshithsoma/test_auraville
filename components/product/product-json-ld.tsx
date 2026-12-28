@@ -1,3 +1,4 @@
+import { JsonLd } from "@/components/seo/json-ld";
 import type { Product, ProductVariant } from "@/types/product";
 import { absoluteUrl, siteConfig } from "@/lib/site";
 import { isVariantActive } from "@/lib/product-lifecycle";
@@ -76,10 +77,5 @@ export function ProductJsonLd({ product }: { product: Product }) {
       : {})
   };
 
-  return (
-    <script
-      type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
-    />
-  );
+  return <JsonLd data={structuredData} />;
 }

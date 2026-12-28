@@ -1,8 +1,10 @@
 "use client";
 
+import { LoadingPanel } from "@/components/ui/loading-panel";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ApiError, commerceApi } from "@/services/api";
+import { SessionRetry } from "@/components/auth/session-retry";
 import { useAuthStore } from "@/stores/auth-store";
 import { useHasMounted } from "@/hooks/use-has-mounted";
 import { Button } from "@/components/ui/button";
@@ -199,7 +201,7 @@ export function AccountClient() {
   }
 
   if (!hasMounted || isHydrating || !hasHydrated) {
-    return <div className="rounded-lg border border-[var(--line)] bg-white p-8">Loading profile...</div>;
+    return <SessionRetry><LoadingPanel label="Loading profile..." rows={2} /></SessionRetry>;
   }
 
   if (!user) {

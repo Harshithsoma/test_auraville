@@ -13,6 +13,7 @@ type ApiRequestOptions<TBody> = Omit<RequestInit, "body"> & {
   next?: NextFetchOptions;
   authToken?: string;
   retryOn401?: boolean;
+  sessionChange?: boolean;
 };
 
 type ApiErrorPayload = {
@@ -26,7 +27,7 @@ type ApiErrorPayload = {
 type AuthRefreshResponse = {
   data: {
     accessToken: string;
-    user: unknown;
+    user: { id?: string };
   };
 };
 
@@ -45,16 +46,44 @@ export class ApiError extends Error {
 }
 
 let accessToken: string | null = null;
-let refreshPromise: Promise<AuthRefreshResponse> | null = null;
+let refreshFlight: { epoch: number; promise: Promise<AuthRefreshResponse> } | null = null;
+let sessionEpoch = 0;
+let sessionUserId: string | null = null;
+let sessionQueue = Promise.resolve();
 let csrfToken: string | null = null;
-let authInvalidationHandler: (() => void) | null = null;
+let authInvalidationHandler: ((reason: "invalid" | "uncertain") => void) | null = null;
 
-export function setAuthInvalidationHandler(handler: (() => void) | null): void {
+export function setAuthInvalidationHandler(handler: ((reason: "invalid" | "uncertain") => void) | null): void {
   authInvalidationHandler = handler;
 }
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
+}
+
+export function beginAuthContext(userId: string | null, token: string | null): void {
+  sessionEpoch++;
+  sessionUserId = userId;
+  setAccessToken(token);
+}
+
+export function getAuthContext(): number {
+  return sessionEpoch;
+}
+
+export function sessionChangedError(): ApiError {
+  return new ApiError({ status: 409, code: "SESSION_CHANGED", message: "Your session changed. Please retry from the current account." });
+}
+
+function assertAuthContext(epoch: number): void {
+  if (epoch !== sessionEpoch) throw sessionChangedError();
+}
+
+function withSessionLock<T>(run: () => Promise<T>): Promise<T> {
+  const task = sessionQueue.then(() => typeof navigator !== "undefined" && navigator.locks
+    ? navigator.locks.request("auraville-auth-refresh", run) : run());
+  sessionQueue = task.then(() => undefined, () => undefined);
+  return task;
 }
 
 function readStorageCsrfToken(): string | null {
@@ -246,61 +275,63 @@ function buildHeaders(params: {
 }
 
 function isDefinitiveAuthFailure(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+  return error instanceof ApiError && (error.status === 401 ||
+    (error.status === 403 && error.code === "CSRF_INVALID" && sessionUserId === null && !getCsrfTokenForRequest()));
 }
 
-async function performRefreshRequest(): Promise<AuthRefreshResponse> {
-  const refresh = () =>
-    request<AuthRefreshResponse, undefined>("/auth/refresh", {
-      method: "POST",
-      retryOn401: false
-    });
-
-  if (typeof navigator !== "undefined" && navigator.locks) {
-    return navigator.locks.request("auraville-auth-refresh", refresh);
-  }
-
-  return refresh();
-}
-
-async function refreshSession<TResponse>(): Promise<TResponse> {
-  if (!refreshPromise) {
-    refreshPromise = performRefreshRequest()
-      .then((refreshed) => {
-        setAccessToken(refreshed.data.accessToken);
-        return refreshed;
-      })
-      .catch((error) => {
-        if (isDefinitiveAuthFailure(error)) {
-          setAccessToken(null);
-          clearCsrfToken();
-          if (authInvalidationHandler) {
-            try {
-              authInvalidationHandler();
-            } catch {
-              // Keep auth failure handling non-fatal.
-            }
-          }
-        }
-        throw error;
-      })
-      .finally(() => {
-        refreshPromise = null;
+async function refreshSession<TResponse>(interactive = false): Promise<TResponse> {
+  const epoch = sessionEpoch;
+  if (!refreshFlight || refreshFlight.epoch !== epoch) {
+    const hadIdentity = sessionUserId !== null;
+    const promise = withSessionLock(async () => {
+      assertAuthContext(epoch);
+      const result = await request<AuthRefreshResponse>("/auth/refresh", {
+        method: "POST", retryOn401: false, signal: AbortSignal.timeout(12_000)
       });
+      assertAuthContext(epoch);
+      if (!result?.data?.accessToken || (hadIdentity && result.data.user?.id !== sessionUserId)) {
+        throw new ApiError({ status: 409, code: "SESSION_IDENTITY_UNVERIFIED", message: "The session identity changed. Verify it again before continuing." });
+      }
+      setAccessToken(result.data.accessToken);
+      return result;
+    }).catch((error) => {
+      if (epoch === sessionEpoch) {
+        if (isDefinitiveAuthFailure(error)) {
+          beginAuthContext(null, null);
+          clearCsrfToken();
+          authInvalidationHandler?.("invalid");
+        } else if (hadIdentity || !interactive && accessToken) {
+          // Do not allow further work under an identity that just failed verification.
+          // Keep the expected user ID for an explicit retry, never the old access token.
+          beginAuthContext(error instanceof ApiError && error.code === "SESSION_IDENTITY_UNVERIFIED" ? null : sessionUserId, null);
+          authInvalidationHandler?.("uncertain");
+        }
+      }
+      throw error;
+    }).finally(() => {
+      if (refreshFlight?.epoch === epoch) refreshFlight = null;
+    });
+    refreshFlight = { epoch, promise };
   }
-
-  return (await refreshPromise) as TResponse;
+  return (await refreshFlight.promise) as TResponse;
 }
 
-async function refreshAccessToken(): Promise<void> {
-  await refreshSession<AuthRefreshResponse>();
+function headersHasAuthorization(headers?: HeadersInit): boolean {
+  return new Headers(headers).has("Authorization");
 }
 
 export async function request<TResponse, TBody = undefined>(
   path: string,
   options: ApiRequestOptions<TBody> = {}
 ): Promise<TResponse> {
-  const { body, authToken, retryOn401 = true, headers, ...rest } = options;
+  const { body, authToken, retryOn401 = true, headers, sessionChange, ...rest } = options;
+  const epoch = sessionEpoch;
+  if (sessionChange) {
+    return withSessionLock(() => {
+      assertAuthContext(epoch);
+      return request<TResponse, TBody>(path, { ...options, sessionChange: false });
+    });
+  }
   const isDev = process.env.NODE_ENV !== "production";
   const shouldDebug = isDev && path.startsWith("/admin");
 
@@ -318,18 +349,22 @@ export async function request<TResponse, TBody = undefined>(
 
   const requestedAccessToken = authToken ?? accessToken;
   let response = await makeRequest();
+  assertAuthContext(epoch);
   syncCsrfTokenFromResponse(response);
 
-  if (response.status === 401 && retryOn401 && path !== "/auth/refresh") {
-    // A slower 401 may belong to the token another request already refreshed.
-    if (!accessToken || accessToken === requestedAccessToken || authToken) {
-      await refreshAccessToken();
-    }
+  if (response.status === 401 && retryOn401 && requestedAccessToken && !authToken && !headersHasAuthorization(headers)) {
+    // Reuse a newer token only within the same verified session.
+    if (accessToken === requestedAccessToken) await refreshSession();
+    assertAuthContext(epoch);
+    rest.signal?.throwIfAborted();
+    if (!accessToken) throw sessionChangedError();
     response = await makeRequest();
+    assertAuthContext(epoch);
     syncCsrfTokenFromResponse(response);
   }
 
   const payload = await parseResponseBody(response);
+  assertAuthContext(epoch);
 
   if (!response.ok) {
     if (shouldDebug) {
@@ -355,6 +390,13 @@ export async function request<TResponse, TBody = undefined>(
 
 export const commerceApi = {
   products: {
+    search: async <TResponse>(search: string, view: "suggestions" | "results", signal?: AbortSignal) => {
+      const query = new URLSearchParams({ search, view });
+      const response = await fetch(withBaseUrl(`/catalog/search?${query}`), { cache: "no-store", credentials: "omit", signal });
+      const payload = await parseResponseBody(response);
+      if (!response.ok) throw toApiError(response, payload);
+      return payload as TResponse;
+    },
     list: <TResponse>(query?: Record<string, string | number | boolean | undefined>) => {
       const params = new URLSearchParams();
 
@@ -377,7 +419,7 @@ export const commerceApi = {
       })
   },
   categories: {
-    list: <TResponse>() => request<TResponse>("/categories", { next: { revalidate: 300 } })
+    list: <TResponse>() => request<TResponse>("/categories", { cache: "no-store" })
   },
   cart: {
     price: <TResponse, TBody>(payload: TBody) =>
@@ -443,6 +485,7 @@ export const commerceApi = {
     verifyOtp: <TResponse, TBody>(payload: TBody) =>
       request<TResponse, TBody>("/auth/otp/verify", {
         method: "POST",
+        sessionChange: true,
         body: payload,
         retryOn401: false
       }),
@@ -455,6 +498,7 @@ export const commerceApi = {
     signupOtpVerify: <TResponse, TBody>(payload: TBody) =>
       request<TResponse, TBody>("/auth/signup/otp/verify", {
         method: "POST",
+        sessionChange: true,
         body: payload,
         retryOn401: false
       }),
@@ -467,12 +511,14 @@ export const commerceApi = {
     loginOtpVerify: <TResponse, TBody>(payload: TBody) =>
       request<TResponse, TBody>("/auth/login/otp/verify", {
         method: "POST",
+        sessionChange: true,
         body: payload,
         retryOn401: false
       }),
     loginPassword: <TResponse, TBody>(payload: TBody) =>
       request<TResponse, TBody>("/auth/login/password", {
         method: "POST",
+        sessionChange: true,
         body: payload,
         retryOn401: false
       }),
@@ -485,13 +531,15 @@ export const commerceApi = {
     forgotPasswordReset: <TResponse, TBody>(payload: TBody) =>
       request<TResponse, TBody>("/auth/password/forgot/reset", {
         method: "POST",
+        sessionChange: true,
         body: payload,
         retryOn401: false
       }),
-    refresh: <TResponse>() => refreshSession<TResponse>(),
+    refresh: <TResponse>() => refreshSession<TResponse>(true),
     logout: <TResponse>() =>
       request<TResponse>("/auth/logout", {
         method: "POST",
+        sessionChange: true,
         retryOn401: false
       }),
     me: <TResponse>() => request<TResponse>("/auth/me")
@@ -504,9 +552,10 @@ export const commerceApi = {
       })
   },
   payments: {
-    verify: <TResponse, TBody>(payload: TBody) =>
+    verify: <TResponse, TBody>(payload: TBody, signal?: AbortSignal) =>
       request<TResponse, TBody>("/payments/verify", {
         method: "POST",
+        signal,
         body: payload
       })
   },
@@ -549,6 +598,10 @@ export const commerceApi = {
       })
   },
   admin: {
+    dashboard: {
+      metrics: <TResponse>(range: { dateFrom: string; dateTo: string }) =>
+        request<TResponse>(`/admin/dashboard/metrics?${new URLSearchParams(range).toString()}`, { cache: "no-store" })
+    },
     homepage: {
       list: <TResponse>() => request<TResponse>("/admin/homepage"),
       update: <TResponse, TBody>(key: string, payload: TBody) =>

@@ -1,7 +1,9 @@
 "use client";
 
+import { LoadingPanel } from "@/components/ui/loading-panel";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { ApiError, commerceApi } from "@/services/api";
+import { SessionRetry } from "@/components/auth/session-retry";
 import { useAuthStore } from "@/stores/auth-store";
 import { useHasMounted } from "@/hooks/use-has-mounted";
 import { Button } from "@/components/ui/button";
@@ -134,6 +136,11 @@ function isSameNormalizedAddress(form: AddressFormState, address: UserAddress): 
 }
 
 export function SavedAddressesClient() {
+  const ownerId = useAuthStore((state) => state.user?.id);
+  return <SavedAddressesContent key={ownerId ?? "guest"} />;
+}
+
+function SavedAddressesContent() {
   const hasMounted = useHasMounted();
   const user = useAuthStore((state) => state.user);
   const isHydrating = useAuthStore((state) => state.isHydrating);
@@ -282,7 +289,7 @@ export function SavedAddressesClient() {
   }
 
   if (!hasMounted || isHydrating || !hasHydrated) {
-    return <div className="rounded-lg border border-[var(--line)] bg-white p-8">Loading addresses...</div>;
+    return <SessionRetry><LoadingPanel label="Loading addresses..." rows={2} /></SessionRetry>;
   }
 
   if (!user) {

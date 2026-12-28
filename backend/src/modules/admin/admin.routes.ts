@@ -4,6 +4,7 @@ import { adminRateLimiter } from "../../middleware/rate-limit.middleware";
 import { validateRequest } from "../../middleware/validate.middleware";
 import {
   adminApproveReviewController,
+  adminGetDashboardMetricsController,
   adminGetOrderByIdController,
   adminCreateCouponController,
   adminCreateCategoryController,
@@ -34,6 +35,7 @@ import {
 } from "./admin.controller";
 import {
   adminApproveReviewSchema,
+  adminDashboardMetricsSchema,
   adminGetOrderByIdSchema,
   adminCreateCouponSchema,
   adminCreateCategorySchema,
@@ -66,6 +68,12 @@ import {
 export const adminRouter = Router();
 
 adminRouter.use("/admin", adminRateLimiter, requireAuth, requireAdmin);
+
+adminRouter.get(
+  "/admin/dashboard/metrics",
+  validateRequest(adminDashboardMetricsSchema),
+  adminGetDashboardMetricsController
+);
 
 adminRouter.get("/admin/products", validateRequest(adminListProductsSchema), adminListProductsController);
 adminRouter.get("/admin/products/:id", validateRequest(adminGetProductByIdSchema), adminGetProductByIdController);

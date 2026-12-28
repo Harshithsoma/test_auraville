@@ -1,5 +1,7 @@
+import { serializeJsonLd } from "@/lib/serialize-json-ld";
+
 type JsonLdProps = {
-  id: string;
+  id?: string;
   data: unknown;
 };
 
@@ -8,7 +10,7 @@ export function JsonLd({ id, data }: JsonLdProps) {
     <script
       id={id}
       type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(data) }}
+      dangerouslySetInnerHTML={{ __html: serializeJsonLd(data) }}
     />
   );
 }

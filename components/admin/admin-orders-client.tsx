@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { LoadingPanel } from "@/components/ui/loading-panel";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, commerceApi } from "@/services/api";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { formatPrice } from "@/components/ui/price";
+import { getPaymentMethodDisplay } from "@/lib/payment-method-display";
 import {
   deriveOrderDisplayState,
   getPaymentStatusLabel,
@@ -52,6 +54,8 @@ type AdminOrderSummary = {
 };
 
 type AdminOrderDetail = AdminOrderSummary & {
+  allowedStatuses: OrderStatus[];
+  payment: AdminOrderSummary["payment"] & { method?: string | null };
   couponCode: string | null;
   items: Array<{
     productId: string;
@@ -88,8 +92,14 @@ type GetOrderDetailResponse = {
   data: AdminOrderDetail;
 };
 
+function PaymentMethodLine({ payment }: { payment: AdminOrderDetail["payment"] }) {
+  const { heading, label } = getPaymentMethodDisplay(payment.method, payment.status);
+  return <p>{heading}: {label}</p>;
+}
+
 type PatchOrderStatusResponse = {
   data: {
+    allowedStatuses: OrderStatus[];
     id: string;
     status: OrderStatus;
     fulfillmentStage: OrderFulfillmentStage;
@@ -178,6 +188,7 @@ export function AdminOrdersClient() {
   const [limit, setLimit] = useState(20);
   const [orders, setOrders] = useState<AdminOrderSummary[]>([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
+  const listRequestId = useRef(0);
   const [isLoadingList, setIsLoadingList] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
@@ -202,21 +213,24 @@ export function AdminOrdersClient() {
   );
 
   const loadOrders = useCallback(async () => {
+    const requestId = ++listRequestId.current;
     setIsLoadingList(true);
     setListError(null);
 
     try {
       const response = await commerceApi.admin.orders.list<ListOrdersResponse>(listQuery);
+      if (requestId !== listRequestId.current) return;
       setOrders(response.data);
       setPagination(response.pagination);
     } catch (error) {
+      if (requestId !== listRequestId.current) return;
       if (error instanceof ApiError) {
         setListError(error.message);
       } else {
         setListError("Unable to load orders.");
       }
     } finally {
-      setIsLoadingList(false);
+      if (requestId === listRequestId.current) setIsLoadingList(false);
     }
   }, [listQuery]);
 
@@ -273,7 +287,7 @@ export function AdminOrdersClient() {
 
       setDetail((current) =>
         current
-          ? { ...current, status: response.data.status, fulfillmentStage: response.data.fulfillmentStage }
+          ? { ...current, ...response.data }
           : current
       );
       setOrders((current) =>
@@ -283,17 +297,10 @@ export function AdminOrdersClient() {
             : entry
         )
       );
+      setStatusDraft(response.data.status);
       setDetailMessage(`Order status updated to ${orderStatusLabels[response.data.status]}.`);
     } catch (error) {
-      if (error instanceof ApiError) {
-        if (error.code === "INVALID_STATUS_TRANSITION") {
-          setDetailError("This status transition is blocked for order safety.");
-        } else {
-          setDetailError(error.message);
-        }
-      } else {
-        setDetailError("Unable to update order status.");
-      }
+      setDetailError(error instanceof ApiError ? error.message : "Unable to update order status.");
     } finally {
       setIsSavingStatus(false);
     }
@@ -395,10 +402,11 @@ export function AdminOrdersClient() {
           </div>
         ) : null}
 
-        {isLoadingList ? (
-          <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4 text-sm text-[var(--muted)]">
-            Loading orders...
-          </div>
+        {isLoadingList && orders.length > 0 ? (
+          <p className="sr-only" role="status">Refreshing orders...</p>
+        ) : null}
+        {isLoadingList && orders.length === 0 ? (
+          <div className="mt-4"><LoadingPanel label="Loading orders..." rows={5} /></div>
         ) : orders.length === 0 ? (
           <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4 text-sm text-[var(--muted)]">
             No orders found for current filters.
@@ -519,12 +527,13 @@ export function AdminOrdersClient() {
           <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4 text-sm text-[var(--muted)]">
             Loading order detail...
           </div>
-        ) : detailError ? (
+        ) : detailError && !detail ? (
           <div className="mt-4 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-3 text-sm text-[var(--coral)]">
             {detailError}
           </div>
         ) : detail ? (
           <div className="mt-5 space-y-5">
+            {detailError ? <p role="alert" className="text-sm text-[var(--coral)]">{detailError}</p> : null}
             {detailMessage ? (
               <div className="rounded-lg border border-[var(--line)] bg-[var(--mint)] p-3 text-sm text-[var(--leaf-deep)]">
                 {detailMessage}
@@ -587,6 +596,7 @@ export function AdminOrdersClient() {
                 <p className="mt-2">
                   Status: {getPaymentStatusLabel(detail.payment.status, detail.status)}
                 </p>
+                <PaymentMethodLine payment={detail.payment} />
                 <p>Amount: {formatPaymentAmountRupees(detail.payment.amount)}</p>
                 <p>Currency: {detail.payment.currency ?? "-"}</p>
                 <p className="mt-1 text-xs text-[var(--muted)]">Razorpay Order: {detail.payment.razorpayOrderId ?? "-"}</p>
@@ -597,7 +607,7 @@ export function AdminOrdersClient() {
             <div className="rounded-lg border border-[var(--line)] bg-white p-4">
               <h3 className="font-semibold">Update Order Status</h3>
               <p className="mt-1 text-xs text-[var(--muted)]">
-                Customer tracking is derived automatically from Order Status, so shoppers cannot see mismatched progress stages.
+                Only eligible moves are shown. Payment confirmation is handled by Razorpay.
               </p>
               <div className="mt-3 grid gap-4 lg:grid-cols-2">
                 <label className="w-full max-w-xs">
@@ -605,9 +615,10 @@ export function AdminOrdersClient() {
                   <Select
                     className="mt-2"
                     value={statusDraft}
+                    disabled={!detail.allowedStatuses?.length || isSavingStatus}
                     onChange={(event) => setStatusDraft(event.target.value as OrderStatus)}
                   >
-                    {orderStatuses.map((status) => (
+                    {[detail.status, ...(detail.allowedStatuses ?? [])].map((status) => (
                       <option key={status} value={status}>
                         {orderStatusLabels[status]}
                       </option>
@@ -616,7 +627,7 @@ export function AdminOrdersClient() {
                   <Button
                     className="mt-3"
                     type="button"
-                    disabled={isSavingStatus || statusDraft === detail.status}
+                    disabled={isSavingStatus || !detail.allowedStatuses?.includes(statusDraft)}
                     onClick={() => void onUpdateStatus()}
                   >
                     {isSavingStatus ? "Updating..." : "Update Status"}

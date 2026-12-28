@@ -76,6 +76,14 @@ async function createOrder(params: {
       total: 300,
       status: params.status,
       fulfillmentStage: params.status === "delivered" ? "delivered" : "order_placed",
+      ...(params.status === "delivered" ? {
+        razorpayOrderId: params.id + "-provider",
+        payment: { create: {
+          razorpayOrderId: params.id + "-provider", razorpayPaymentId: params.id + "-capture",
+          razorpaySignature: "fixture", amount: 30000, currency: "INR", status: "paid",
+          rawPayload: { source: "verify", captureConfirmed: true }
+        } }
+      } : {}),
       items: {
         create: params.itemSpecs.map((spec, index) => {
           const product = products[index];
@@ -385,15 +393,18 @@ async function main() {
 
   const razorpayOrderId = prefix + "-paid";
   await prisma.order.update({where:{id:delivered.id},data:{razorpayOrderId}});
-  await prisma.payment.create({data:{orderId:delivered.id,razorpayOrderId,amount:30000,currency:"INR",status:"paid"}});
+  const razorpayPaymentId = prefix + "-payment";
+  const razorpaySignature = createHmac("sha256",env.RAZORPAY_KEY_SECRET).update(razorpayOrderId+"|"+razorpayPaymentId).digest("hex");
+  await prisma.payment.update({where:{orderId:delivered.id},data:{razorpayOrderId,razorpayPaymentId,razorpaySignature}});
   for (const status of ["packed", "shipped", "out_for_delivery", "delivered", "cancelled"] as const) {
     await prisma.order.update({where:{id:delivered.id},data:{status}});
     const rawBody = Buffer.from(JSON.stringify({event:"payment.captured",payload:{payment:{entity:{id:prefix+"-payment",order_id:razorpayOrderId}}}}));
     const signatureHeader = createHmac("sha256", env.RAZORPAY_WEBHOOK_SECRET).update(rawBody).digest("hex");
     await processRazorpayWebhook({rawBody,signatureHeader,eventIdHeader:prefix+status+Date.now()});
     assert.equal((await prisma.order.findUniqueOrThrow({where:{id:delivered.id}})).status,status);
-    const razorpaySignature = createHmac("sha256",env.RAZORPAY_KEY_SECRET).update(razorpayOrderId+"|"+prefix+"-payment").digest("hex");
-    await expectCode(()=>verifyPayment({orderId:delivered.id,razorpayOrderId,razorpayPaymentId:prefix+"-payment",razorpaySignature}),"PAYMENT_ALREADY_CONFIRMED");
+    const verification = {orderId:delivered.id,razorpayOrderId,razorpayPaymentId,razorpaySignature};
+    if (status === "cancelled") await expectCode(()=>verifyPayment(verification,account1.id),"PAYMENT_STATE_CONFLICT");
+    else assert.equal((await verifyPayment(verification,account1.id)).data.status,status);
   }
   await prisma.payment.update({where:{orderId:delivered.id},data:{status:"refunded"}});
   const refundReplay = Buffer.from(JSON.stringify({event:"payment.captured",payload:{payment:{entity:{id:prefix+"-payment",order_id:razorpayOrderId}}}}));

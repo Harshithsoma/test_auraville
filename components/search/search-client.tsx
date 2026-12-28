@@ -1,92 +1,51 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { ApiError } from "@/services/api";
-import { fetchProducts } from "@/lib/catalog-api";
-import { filterSearchIndex, getSearchIndex } from "@/lib/search-index-cache";
-import { rankSearchProducts } from "@/lib/search-ranking";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { ApiError, commerceApi } from "@/services/api";
 import type { Product } from "@/types/product";
 import { ProductCard } from "@/components/product/product-card";
 import { Input } from "@/components/ui/input";
 
 type SearchClientProps = {
   initialProducts: Product[];
+  initialError: boolean;
   initialQuery: string;
   showSearchInput: boolean;
 };
 
 const SEARCH_DEBOUNCE_MS = 150;
 
-export function SearchClient({ initialProducts, initialQuery, showSearchInput }: SearchClientProps) {
-  const searchParams = useSearchParams();
-  const queryFromUrl = searchParams.get("search")?.trim() ?? "";
+export function SearchClient({ initialProducts, initialQuery, showSearchInput, initialError }: SearchClientProps) {
+  const router = useRouter();
   const [query, setQuery] = useState(initialQuery);
-  const [results, setResults] = useState<Product[]>(initialProducts);
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const requestIdRef = useRef(0);
-  const skipInitialFetchRef = useRef(true);
+  const [attempt, setAttempt] = useState(0);
+  const search = query.trim().replace(/\s+/g, " ");
+  const [response, setResponse] = useState<{ search: string; data: Product[]; error?: string } | null>(null);
+  const current = response?.search === search ? response : null;
+  const results = current?.data ?? (search === initialQuery ? initialProducts : []);
+  const isLoading = showSearchInput && search !== initialQuery && !current;
+  const errorMessage = current?.error ?? (search === initialQuery && initialError ? "Unable to load search results right now." : null);
 
   useEffect(() => {
-    setQuery(queryFromUrl);
-    setResults(initialProducts);
-    setErrorMessage(null);
-  }, [initialProducts, queryFromUrl]);
-
-  useEffect(() => {
-    const searchTerm = query.trim();
-    const localIndex = getSearchIndex();
-    if (localIndex && localIndex.length > 0) {
-      setResults(filterSearchIndex(searchTerm, 24));
-    }
-
-    if (skipInitialFetchRef.current) {
-      skipInitialFetchRef.current = false;
-      if (searchTerm === initialQuery.trim()) {
-        return;
-      }
-    }
-
-    const requestId = ++requestIdRef.current;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        setIsLoading(true);
-        setErrorMessage(null);
-
-        try {
-          const response = await fetchProducts({
-            page: 1,
-            limit: 24,
-            sort: "popular",
-            search: searchTerm || undefined
-          });
-
-          if (requestId === requestIdRef.current) {
-            setResults(rankSearchProducts(response.data, searchTerm, 24));
-          }
-        } catch (error) {
-          if (requestId === requestIdRef.current) {
-            setResults(initialProducts);
-            if (error instanceof ApiError) {
-              setErrorMessage(error.message);
-            } else {
-              setErrorMessage("Unable to search products right now.");
-            }
-          }
-        } finally {
-          if (requestId === requestIdRef.current) {
-            setIsLoading(false);
-          }
+    if (!showSearchInput || search === initialQuery) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await commerceApi.products.search<{ data: Product[] }>(search, "results", controller.signal);
+        if (!controller.signal.aborted) setResponse({ search, data: result.data });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setResponse({ search, data: [], error: error instanceof ApiError ? error.message : "Unable to search products right now." });
         }
-      })();
+      }
     }, SEARCH_DEBOUNCE_MS);
-
     return () => {
       window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [initialProducts, initialQuery, query]);
+  }, [showSearchInput, search, initialQuery, attempt]);
 
   return (
     <section>
@@ -97,6 +56,7 @@ export function SearchClient({ initialProducts, initialQuery, showSearchInput }:
             autoFocus
             className="mt-2"
             placeholder="Search energy bar, cookies, laddu..."
+            maxLength={80}
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -105,12 +65,16 @@ export function SearchClient({ initialProducts, initialQuery, showSearchInput }:
       ) : null}
       {errorMessage ? (
         <div className="mt-4 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] px-4 py-3 text-sm text-[#a84843]">
-          {errorMessage}
+          <p role="status">{errorMessage}</p>
+          <button type="button" className="focus-ring mt-2 underline" onClick={() => {
+            if (search === initialQuery) router.refresh();
+            else { setResponse(null); setAttempt(value => value + 1); }
+          }}>Retry search</button>
         </div>
       ) : null}
-      {isLoading ? <p className="mt-4 text-sm text-[var(--muted)]">Searching...</p> : null}
+      {isLoading ? <p role="status" className="mt-4 text-sm text-[var(--muted)]">Searching...</p> : null}
       {!query.trim() ? <p className="mt-5 text-sm text-[var(--muted)]">{results.length} results</p> : null}
-      {results.length === 0 ? (
+      {isLoading || (errorMessage && results.length === 0) ? null : results.length === 0 ? (
         <div className="mt-8 rounded-lg border border-[var(--line)] bg-white p-8 text-center">
           <h2 className="text-xl font-semibold">
             {query.trim() ? `No products found for “${query.trim()}”` : "No products found."}

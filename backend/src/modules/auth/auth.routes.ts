@@ -24,6 +24,7 @@ import {
   logoutController,
   meController,
   refreshController,
+  requireRefreshCookie,
   sendOtpController,
   signupOtpSendController,
   signupOtpVerifyController,
@@ -103,6 +104,7 @@ authRouter.post(
 authRouter.post(
   "/auth/refresh",
   refreshRateLimiter,
+  requireRefreshCookie,
   requireCsrfToken,
   validateRequest(refreshSchema),
   refreshController

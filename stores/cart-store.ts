@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { ApiError, commerceApi } from "@/services/api";
+import { ApiError, commerceApi, getAuthContext } from "@/services/api";
 import type { CartItem } from "@/types/product";
 
 export type CartPricingItem = {
@@ -86,6 +86,8 @@ type CartState = {
   accountCartUserId: string | null;
   pendingAccountMergeId: string | null;
   isAccountCartSyncing: boolean;
+  accountCartReady: boolean;
+  cartSyncError: string | null;
   isDrawerOpen: boolean;
   cartNotice: string | null;
   cartNoticeKey: number;
@@ -104,10 +106,12 @@ type CartState = {
   clearPromoCode: () => Promise<void>;
   syncPricing: () => Promise<void>;
   activateAccountCart: (userId: string) => Promise<void>;
+  retryAccountCart: () => Promise<void>;
   switchToGuestCart: () => void;
   pushCartNotice: (message: string) => void;
   consumeCartNotice: () => void;
   clearCart: () => Promise<void>;
+  reconcileCheckoutCart: (context: { userId: string | null; items: PersistedCartItem[]; promoCode: string | null }, isCurrent: () => boolean) => Promise<boolean>;
   openDrawer: () => void;
   closeDrawer: () => void;
 };
@@ -119,6 +123,7 @@ type PersistedCartState = {
   promoCode: string | null;
   promoDiscountPercent: number;
   pendingAccountMergeId?: string | null;
+  pendingMergeOwner?: string | null;
 };
 
 type CartIdentityItem = {
@@ -176,7 +181,7 @@ function getPricingKey(items: CartItem[], promoCode: string | null): string {
   });
 }
 
-function pricingMatchesCart(pricing: CartPricingData | null, items: CartItem[], promoCode: string | null): boolean {
+export function pricingMatchesCart(pricing: CartPricingData | null, items: CartItem[], promoCode: string | null): boolean {
   if (!pricing) return false;
   if (pricing.items.length !== items.length) return false;
   if ((pricing.summary.promoCode ?? null) !== (promoCode ?? null)) return false;
@@ -232,67 +237,126 @@ function applyAccountCartResponse(response: AccountCartResponse) {
     pricing: response.data.items.length === 0 ? null : state.pricing,
     pricingError: null,
     isPricingLoading: false,
-    isAccountCartSyncing: false,
     promoCode: response.data.items.length === 0 ? null : state.promoCode,
     promoDiscountPercent: response.data.items.length === 0 ? 0 : state.promoDiscountPercent
   }));
 }
 
-const accountMutationQueues = new Map<string, Promise<void>>();
+type CartContext = { auth: number; generation: number; userId: string | null; mode: CartMode };
+type GuestCart = { items: CartItem[]; promoCode: string | null; promoDiscountPercent: number; mergeId: string | null; mergeOwner: string | null };
+let cartGeneration = 0;
+let couponAttempt = 0;
+let guestBackup: GuestCart | null = null;
+let pendingMergeOwner: string | null = null;
+let blockedCartWrites = false;
+let activation: { context: CartContext; promise: Promise<void> } | null = null;
 
-async function waitForAccountCartMutations() {
-  const pending = [...accountMutationQueues.values()];
-  if (pending.length > 0) {
-    await Promise.allSettled(pending);
-  }
+function getCartContext(state = useCartStore.getState()): CartContext {
+  return { auth: getAuthContext(), generation: cartGeneration, userId: state.accountCartUserId, mode: state.mode };
 }
 
-async function reloadAccountCartAfterMutation() {
-  const { mode } = useCartStore.getState();
-  if (mode !== "account") return;
+function isCurrentCart(context: CartContext): boolean {
+  const current = getCartContext();
+  return context.auth === current.auth && context.generation === current.generation &&
+    context.userId === current.userId && context.mode === current.mode;
+}
 
-  try {
-    const response = await commerceApi.cart.items<AccountCartResponse>();
-    applyAccountCartResponse(response);
-  } catch {
-    useCartStore.setState({ isAccountCartSyncing: false });
+function advanceCartContext() {
+  cartGeneration++;
+  couponAttempt++;
+  syncPricingRequestId++;
+  inFlightPricingKey = null;
+  inFlightPricingPromise = null;
+  activation = null;
+  blockedCartWrites = false;
+}
+
+function canEditCart(state: CartState): boolean {
+  return state.mode === "guest" || (state.accountCartReady && !blockedCartWrites);
+}
+
+type AccountWrite = {
+  context: CartContext;
+  kind: "quantity" | "other";
+  started: boolean;
+  request: () => Promise<AccountCartResponse>;
+  optimistic: CartItem | undefined;
+  promise: Promise<void>;
+};
+const accountMutationQueues = new Map<string, AccountWrite>();
+
+function pendingAccountWrites(context: CartContext) {
+  return [...accountMutationQueues.values()].filter(entry =>
+    entry.context.generation === context.generation && entry.context.auth === context.auth && entry.context.userId === context.userId);
+}
+
+async function waitForAccountCartMutations(context: CartContext) {
+  while (isCurrentCart(context)) {
+    const pending = pendingAccountWrites(context);
+    if (!pending.length) break;
+    await Promise.all(pending.map(entry => entry.promise));
   }
 }
 
 function enqueueAccountCartMutation(
-  queueKey: string,
+  productId: string,
+  variantId: string,
   request: () => Promise<AccountCartResponse>,
-  fallbackMessage: string
-): Promise<void> {
-  const { mode } = useCartStore.getState();
-  if (mode !== "account") return Promise.resolve();
+  fallbackMessage: string,
+  kind: AccountWrite["kind"] = "other"
+): void {
+  const state = useCartStore.getState();
+  if (state.mode !== "account" || !state.accountCartReady) return;
+  const context = getCartContext(state);
+  const key = `${productId}:${variantId}`;
+  const queueKey = context.generation + ":" + context.auth + ":" + key;
+  const optimistic = state.items.find(item => itemKey(item) === key);
+  const prior = accountMutationQueues.get(queueKey);
+  if (prior && !prior.started && prior.kind === "quantity" && kind === "quantity") {
+    prior.request = request;
+    prior.optimistic = optimistic;
+    return;
+  }
 
-  useCartStore.setState({ isAccountCartSyncing: true });
+  const entry: AccountWrite = { context, kind, started: false, request, optimistic, promise: Promise.resolve() };
+  const isLatest = () => isCurrentCart(context) && accountMutationQueues.get(queueKey) === entry &&
+    useCartStore.getState().items.find(item => itemKey(item) === key) === entry.optimistic;
 
-  const previous = accountMutationQueues.get(queueKey) ?? Promise.resolve();
-  const operation = previous
-    .catch(() => undefined)
-    .then(async () => {
-      if (useCartStore.getState().mode !== "account") return;
+  function reconcileRow(response: AccountCartResponse) {
+    if (!isLatest()) return;
+    const current = useCartStore.getState();
+    const stored = response.data.items.find(item => itemKey(item) === key);
+    if (stored?.quantity === entry.optimistic?.quantity) return;
+    const next = stored ? accountItemsToCartItems([stored], current.items)[0] : undefined;
+    const items = current.items.filter(item => itemKey(item) !== key);
+    const index = current.items.findIndex(item => itemKey(item) === key);
+    if (next) items.splice(index < 0 ? items.length : index, 0, next);
+    useCartStore.setState({ items });
+  }
 
+  entry.promise = (prior?.promise ?? Promise.resolve()).then(async () => {
+    entry.started = true;
+    if (!isCurrentCart(context)) return;
+    try {
+      reconcileRow(await entry.request());
+    } catch (error) {
+      if (!isLatest()) return;
+      const message = error instanceof ApiError ? error.message : fallbackMessage;
       try {
-        await request();
-        useCartStore.setState({ isAccountCartSyncing: false });
-      } catch (error) {
-        const message = error instanceof ApiError ? error.message : fallbackMessage;
-        useCartStore.setState({ pricingError: message, isAccountCartSyncing: false });
-        await reloadAccountCartAfterMutation();
+        reconcileRow(await commerceApi.cart.items<AccountCartResponse>());
+        if (isCurrentCart(context) && accountMutationQueues.get(queueKey) === entry) useCartStore.setState({ cartSyncError: message });
+      } catch {
+        if (isLatest()) useCartStore.setState({ accountCartReady: false, cartSyncError: "Could not confirm your saved cart. Retry to reload it." });
       }
-    });
-
-  accountMutationQueues.set(queueKey, operation);
-  void operation.finally(() => {
-    if (accountMutationQueues.get(queueKey) === operation) {
-      accountMutationQueues.delete(queueKey);
+    }
+  }).finally(() => {
+    if (accountMutationQueues.get(queueKey) === entry) accountMutationQueues.delete(queueKey);
+    if (isCurrentCart(context)) {
+      useCartStore.setState({ isAccountCartSyncing: blockedCartWrites || pendingAccountWrites(context).length > 0 });
     }
   });
-
-  return operation;
+  accountMutationQueues.set(queueKey, entry);
+  useCartStore.setState({ isAccountCartSyncing: true, cartSyncError: null });
 }
 
 let syncPricingRequestId = 0;
@@ -307,6 +371,8 @@ export const useCartStore = create<CartState>()(
       accountCartUserId: null,
       pendingAccountMergeId: null,
       isAccountCartSyncing: false,
+      accountCartReady: true,
+      cartSyncError: null,
       isDrawerOpen: false,
       cartNotice: null,
       cartNoticeKey: 0,
@@ -324,6 +390,8 @@ export const useCartStore = create<CartState>()(
         return typeof pricingItem?.stock === "number" ? pricingItem.stock : null;
       },
       addItem: (item) => {
+        if (!canEditCart(get())) return;
+        const before = get().items;
         set((state) => {
           const existing = state.items.find((cartItem) => itemKey(cartItem) === itemKey(item));
           const currentQuantity = existing?.quantity ?? 0;
@@ -380,13 +448,15 @@ export const useCartStore = create<CartState>()(
           };
         });
 
-        void enqueueAccountCartMutation(
-          itemKey(item),
+        if (get().items === before) return;
+        enqueueAccountCartMutation(
+          item.productId, item.variantId,
           () => commerceApi.cart.addItem<AccountCartResponse, CartIdentityItem>(toCartIdentityItem(item)),
           "Unable to update account cart right now."
         );
       },
       removeItem: (productId, variantId) => {
+        if (!canEditCart(get()) || !get().items.some(item => item.productId === productId && item.variantId === variantId)) return;
         set((state) => {
           const nextItems = state.items.filter(
             (cartItem) => itemKey(cartItem) !== `${productId}:${variantId}`
@@ -404,13 +474,15 @@ export const useCartStore = create<CartState>()(
           };
         });
 
-        void enqueueAccountCartMutation(
-          `${productId}:${variantId}`,
+        enqueueAccountCartMutation(
+          productId, variantId,
           () => commerceApi.cart.removeItem<AccountCartResponse, { productId: string; variantId: string }>({ productId, variantId }),
           "Unable to remove item from account cart right now."
         );
       },
       updateQuantity: (productId, variantId, quantity) => {
+        if (!canEditCart(get()) || !Number.isInteger(quantity)) return;
+        let changed = false;
         let nextQuantityForServer = Math.max(1, quantity);
 
         set((state) => {
@@ -430,6 +502,8 @@ export const useCartStore = create<CartState>()(
             typeof stockFromPricing === "number" && requestedQuantity > stockFromPricing;
 
           nextQuantityForServer = nextQuantity;
+          if (!itemToUpdate || nextQuantity === itemToUpdate.quantity) return state;
+          changed = true;
 
           return {
             items: state.items.map((cartItem) =>
@@ -450,24 +524,31 @@ export const useCartStore = create<CartState>()(
           };
         });
 
-        void enqueueAccountCartMutation(
-          `${productId}:${variantId}`,
+        if (!changed) return;
+        enqueueAccountCartMutation(
+          productId, variantId,
           () => commerceApi.cart.updateItem<AccountCartResponse, CartIdentityItem>({
             productId,
             variantId,
             quantity: nextQuantityForServer
           }),
-          "Unable to update account cart quantity right now."
+          "Unable to update account cart quantity right now.",
+          "quantity"
         );
       },
       applyPromoCode: async (code) => {
-        const { items } = get();
+        const state = get();
+        const { items } = state;
+        const context = getCartContext(state);
+        const attempt = ++couponAttempt;
+        const isCurrent = () => isCurrentCart(context) && attempt === couponAttempt && get().items === items;
         const normalizedCode = code.trim().toUpperCase();
 
         if (!normalizedCode) {
           return { ok: false, message: "Invalid promo code" };
         }
 
+        if (!canEditCart(state)) return { ok: false, message: "Wait for your saved cart before applying a coupon." };
         if (items.length === 0) {
           return { ok: false, message: "Add items before applying promo code" };
         }
@@ -488,15 +569,20 @@ export const useCartStore = create<CartState>()(
             }))
           });
 
+          if (!isCurrent()) return { ok: false, message: "Your cart changed. Apply the coupon again if needed." };
           set({
-            promoCode: normalizedCode,
+            promoCode: response.data.code,
             promoDiscountPercent:
               response.data.discountType === "PERCENT" ? response.data.discountValue : 0,
             pricingError: null
           });
           await get().syncPricing();
+          if (!isCurrent() || get().promoCode !== response.data.code || get().pricingError) {
+            return { ok: false, message: "Your cart changed or the coupon price could not be confirmed. Check the current totals." };
+          }
           return { ok: true, message: response.data.message };
         } catch (error) {
+          if (!isCurrent()) return { ok: false, message: "Your cart changed. Apply the coupon again if needed." };
           if (error instanceof ApiError) {
             return { ok: false, message: error.message };
           }
@@ -504,6 +590,7 @@ export const useCartStore = create<CartState>()(
         }
       },
       clearPromoCode: async () => {
+        couponAttempt++;
         set({
           promoCode: null,
           promoDiscountPercent: 0,
@@ -513,6 +600,8 @@ export const useCartStore = create<CartState>()(
       },
       syncPricing: async () => {
         const state = get();
+        if (!state.accountCartReady) return;
+        const context = getCartContext(state);
         const payloadItems = state.items.map((item) => ({
           productId: item.productId,
           variantId: item.variantId,
@@ -534,7 +623,7 @@ export const useCartStore = create<CartState>()(
         }
 
         const pricingScope = getCartPricingScope(state.mode, state.accountCartUserId);
-        const pricingKey = `${pricingScope}:${getPricingKey(state.items, state.promoCode)}`;
+        const pricingKey = context.generation + ":" + context.auth + ":" + pricingScope + ":" + getPricingKey(state.items, state.promoCode);
         if (state.pricingScope === pricingScope && pricingMatchesCart(state.pricing, state.items, state.promoCode)) {
           if (state.isPricingLoading) {
             set({ isPricingLoading: false });
@@ -558,9 +647,8 @@ export const useCartStore = create<CartState>()(
 
             if (
               requestId !== syncPricingRequestId ||
-              pricingKey !== `${getCartPricingScope(get().mode, get().accountCartUserId)}:${getPricingKey(get().items, get().promoCode)}` ||
-              state.mode !== get().mode ||
-              state.accountCartUserId !== get().accountCartUserId
+              !isCurrentCart(context) ||
+              pricingKey !== context.generation + ":" + context.auth + ":" + pricingScope + ":" + getPricingKey(get().items, get().promoCode)
             ) {
               return;
             }
@@ -575,9 +663,8 @@ export const useCartStore = create<CartState>()(
           } catch (error) {
             if (
               requestId !== syncPricingRequestId ||
-              pricingKey !== `${getCartPricingScope(get().mode, get().accountCartUserId)}:${getPricingKey(get().items, get().promoCode)}` ||
-              state.mode !== get().mode ||
-              state.accountCartUserId !== get().accountCartUserId
+              !isCurrentCart(context) ||
+              pricingKey !== context.generation + ":" + context.auth + ":" + pricingScope + ":" + getPricingKey(get().items, get().promoCode)
             ) {
               return;
             }
@@ -590,7 +677,6 @@ export const useCartStore = create<CartState>()(
                 });
               }
               set({
-                pricing: null,
                 pricingError: error.message,
                 isPricingLoading: false
               });
@@ -598,7 +684,6 @@ export const useCartStore = create<CartState>()(
             }
 
             set({
-              pricing: null,
               pricingError: "Unable to refresh cart pricing right now.",
               isPricingLoading: false
             });
@@ -614,62 +699,86 @@ export const useCartStore = create<CartState>()(
         inFlightPricingPromise = pricingPromise;
         return pricingPromise;
       },
-      activateAccountCart: async (userId) => {
+      activateAccountCart: (userId) => {
         const state = get();
-        if (state.mode === "account" && state.accountCartUserId === userId) {
-          return;
-        }
+        const sameAccount = state.mode === "account" && state.accountCartUserId === userId;
+        if (sameAccount && activation && isCurrentCart(activation.context)) return activation.promise;
+        if (sameAccount && state.accountCartReady) return Promise.resolve();
 
-        const guestItems = state.mode === "guest" ? state.items.map(toCartIdentityItem) : [];
-        const mergeId = guestItems.length > 0 ? state.pendingAccountMergeId ?? createMergeId() : null;
-        set({ pendingAccountMergeId: mergeId, isAccountCartSyncing: true, pricingError: null });
-
-        try {
-          const response = guestItems.length > 0 && mergeId
-            ? await commerceApi.cart.mergeItems<AccountCartResponse, { mergeId: string; items: CartIdentityItem[] }>({
-                mergeId,
-                items: guestItems
-              })
-            : await commerceApi.cart.items<AccountCartResponse>();
-
-          set((current) => ({
-            mode: "account",
-            accountCartUserId: userId,
-            pendingAccountMergeId: null,
-            items: accountItemsToCartItems(response.data.items, current.items),
-            pricing: response.data.items.length === 0 ? null : current.pricing,
-            pricingError: null,
-            isPricingLoading: false,
-            isAccountCartSyncing: false,
-            promoCode: response.data.items.length === 0 ? null : current.promoCode,
-            promoDiscountPercent: response.data.items.length === 0 ? 0 : current.promoDiscountPercent
-          }));
-        } catch (error) {
+        if (!sameAccount) {
+          if (state.mode === "guest" && state.items.length > 0) {
+            guestBackup = {
+              items: state.items, promoCode: state.promoCode, promoDiscountPercent: state.promoDiscountPercent,
+              mergeId: state.pendingAccountMergeId, mergeOwner: pendingMergeOwner
+            };
+          }
+          advanceCartContext();
           set({
-            isAccountCartSyncing: false,
-            pricingError: error instanceof ApiError ? error.message : "Unable to load account cart right now."
+            mode: "account", accountCartUserId: userId, items: [], accountCartReady: false, isAccountCartSyncing: true,
+            pricing: null, pricingScope: null, isPricingLoading: false, promoCode: null, promoDiscountPercent: 0,
+            pricingError: null, cartSyncError: null, cartNotice: null, cartNoticePending: false
           });
         }
-      },
-      switchToGuestCart: () =>
-        set((state) => {
-          const preserveGuestCart = state.mode === "guest";
 
-          return {
-            mode: "guest",
-            accountCartUserId: null,
-            pendingAccountMergeId: null,
-            isAccountCartSyncing: false,
-            items: preserveGuestCart ? state.items : [],
-            promoCode: preserveGuestCart ? state.promoCode : null,
-            promoDiscountPercent: preserveGuestCart ? state.promoDiscountPercent : 0,
-            pricing: preserveGuestCart ? state.pricing : null,
-            pricingError: null,
-            isPricingLoading: false,
-            cartNotice: null,
-            cartNoticePending: false
-          };
-        }),
+        const context = getCartContext();
+        const guest = guestBackup && (!guestBackup.mergeOwner || guestBackup.mergeOwner === userId) ? guestBackup : null;
+        if (guest && guest.items.length) {
+          guest.mergeOwner = userId;
+          guest.mergeId ??= createMergeId();
+        }
+        set({ isAccountCartSyncing: true, cartSyncError: null, pendingAccountMergeId: guest?.mergeId ?? null });
+        const promise = (async () => {
+          try {
+            const response = guest?.mergeId
+              ? await commerceApi.cart.mergeItems<AccountCartResponse, { mergeId: string; items: CartIdentityItem[] }>({
+                  mergeId: guest.mergeId, items: guest.items.map(toCartIdentityItem)
+                })
+              : await commerceApi.cart.items<AccountCartResponse>();
+            if (!isCurrentCart(context)) return;
+            if (guest === guestBackup) guestBackup = null;
+            const items = accountItemsToCartItems(response.data.items, guest?.items ?? get().items);
+            set({
+              items, pendingAccountMergeId: null, accountCartReady: true, isAccountCartSyncing: false,
+              promoCode: items.length > 0 ? guest?.promoCode ?? get().promoCode : null,
+              promoDiscountPercent: items.length > 0 ? guest?.promoDiscountPercent ?? get().promoDiscountPercent : 0
+            });
+          } catch {
+            if (isCurrentCart(context)) set({
+              isAccountCartSyncing: false, accountCartReady: false,
+              cartSyncError: "Unable to load your saved cart. Please retry."
+            });
+          }
+        })().finally(() => {
+          if (activation?.context === context) activation = null;
+        });
+        activation = { context, promise };
+        return promise;
+      },
+      retryAccountCart: async () => {
+        const state = get();
+        if (!state.accountCartUserId) return;
+        const context = getCartContext(state);
+        await waitForAccountCartMutations(context);
+        if (isCurrentCart(context)) await get().activateAccountCart(state.accountCartUserId);
+      },
+      switchToGuestCart: () => {
+        const state = get();
+        const guest = state.mode === "guest" ? {
+          items: state.items, promoCode: state.promoCode, promoDiscountPercent: state.promoDiscountPercent,
+          mergeId: state.pendingAccountMergeId, mergeOwner: pendingMergeOwner
+        } : guestBackup;
+        advanceCartContext();
+        guestBackup = null;
+        pendingMergeOwner = guest?.mergeOwner ?? null;
+        set({
+          mode: "guest", accountCartUserId: null, accountCartReady: true, isAccountCartSyncing: false,
+          pendingAccountMergeId: guest?.mergeId ?? null, items: guest?.items ?? [],
+          promoCode: guest?.promoCode ?? null, promoDiscountPercent: guest?.promoDiscountPercent ?? 0,
+          pricing: state.mode === "guest" ? state.pricing : null, pricingScope: state.mode === "guest" ? state.pricingScope : null,
+          pricingError: null, cartSyncError: null, isPricingLoading: false,
+          cartNotice: null, cartNoticePending: false
+        });
+      },
       pushCartNotice: (message) =>
         set((state) => ({
           cartNotice: message,
@@ -681,25 +790,65 @@ export const useCartStore = create<CartState>()(
           cartNotice: null,
           cartNoticePending: false
         }),
-      clearCart: async () => {
-        const shouldClearAccountCart = get().mode === "account";
-
-        if (shouldClearAccountCart) {
-          await waitForAccountCartMutations();
-          const response = await commerceApi.cart.clearItems<AccountCartResponse>();
+      reconcileCheckoutCart: async (checkout, isCurrent) => {
+        const context = getCartContext();
+        const matches = () => {
+          const state = get();
+          return isCurrent() && isCurrentCart(context) && state.accountCartReady && !state.isAccountCartSyncing && (
+            checkout.userId === null ? state.mode === "guest" : state.mode === "account" && state.accountCartUserId === checkout.userId
+          );
+        };
+        if (!matches()) return false;
+        if (checkout.userId !== null) {
+          const previousItems = get().items;
+          const response = await commerceApi.cart.items<AccountCartResponse>();
+          if (!matches() || get().items !== previousItems) return false;
           applyAccountCartResponse(response);
+          return true;
+        }
+
+        const purchased = new Map(checkout.items.map(item => [itemKey(item), item]));
+        set(state => {
+          const items = state.items.filter(item => {
+            const original = purchased.get(itemKey(item));
+            return !original || original.quantity !== item.quantity || original.lastAddedAt !== item.lastAddedAt;
+          });
+          if (items.length === state.items.length) return state;
+          const clearPromo = items.length === 0 && state.promoCode === checkout.promoCode;
+          return {
+            items,
+            pricing: null,
+            pricingError: null,
+            promoCode: clearPromo ? null : state.promoCode,
+            promoDiscountPercent: clearPromo ? 0 : state.promoDiscountPercent
+          };
+        });
+        return true;
+      },
+      clearCart: async () => {
+        const context = getCartContext();
+        if (!canEditCart(get())) return;
+        couponAttempt++;
+        if (context.mode === "account") {
+          blockedCartWrites = true;
+          set({ isAccountCartSyncing: true });
+          try {
+            await waitForAccountCartMutations(context);
+            if (!isCurrentCart(context)) return;
+            const response = await commerceApi.cart.clearItems<AccountCartResponse>();
+            if (isCurrentCart(context)) applyAccountCartResponse(response);
+          } finally {
+            if (isCurrentCart(context)) {
+              blockedCartWrites = false;
+              set({ isAccountCartSyncing: false });
+            }
+          }
           return;
         }
 
         set({
-          items: [],
-          promoCode: null,
-          promoDiscountPercent: 0,
-          pricing: null,
-          pricingError: null,
-          isPricingLoading: false,
-          cartNotice: null,
-          cartNoticePending: false
+          items: [], promoCode: null, promoDiscountPercent: 0, pricing: null, pricingError: null,
+          isPricingLoading: false, cartNotice: null, cartNoticePending: false
         });
       },
       openDrawer: () => set({ isDrawerOpen: true }),
@@ -707,19 +856,16 @@ export const useCartStore = create<CartState>()(
     }),
     {
       name: "auraville-cart",
-      partialize: (state): PersistedCartState => ({
-        items: state.mode === "guest"
-          ? state.items.map((item) => ({
-              productId: item.productId,
-              variantId: item.variantId,
-              quantity: item.quantity,
-              lastAddedAt: item.lastAddedAt
-            }))
-          : [],
-        promoCode: state.promoCode,
-        promoDiscountPercent: state.promoDiscountPercent,
-        pendingAccountMergeId: state.mode === "guest" ? state.pendingAccountMergeId : null
-      }),
+      partialize: (state): PersistedCartState => {
+        const guest = state.mode === "guest" ? state : guestBackup;
+        return {
+          items: (guest?.items ?? []).map(({ productId, variantId, quantity, lastAddedAt }) => ({ productId, variantId, quantity, lastAddedAt })),
+          promoCode: guest?.promoCode ?? null,
+          promoDiscountPercent: guest?.promoDiscountPercent ?? 0,
+          pendingAccountMergeId: state.mode === "guest" ? state.pendingAccountMergeId : guestBackup?.mergeId ?? null,
+          pendingMergeOwner: state.mode === "guest" ? pendingMergeOwner : guestBackup?.mergeOwner ?? null
+        };
+      },
       merge: (persisted, current): CartState => {
         const persistedState = persisted as Partial<PersistedCartState> | undefined;
         const normalizedItems = Array.isArray(persistedState?.items)
@@ -728,6 +874,7 @@ export const useCartStore = create<CartState>()(
               .filter((item): item is CartItem => Boolean(item))
           : current.items;
 
+        pendingMergeOwner = persistedState?.pendingMergeOwner ?? null;
         return {
           ...current,
           mode: "guest",

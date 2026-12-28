@@ -17,7 +17,8 @@ function readHeaderValue(value: string | string[] | undefined): string | undefin
 export const verifyPaymentController: RequestHandler = async (req, res, next) => {
   try {
     const { body } = req as unknown as PaymentVerifyValidatedInput;
-    const result = await verifyPayment(body);
+    res.set("Cache-Control", "private, no-store");
+    const result = await verifyPayment(body, req.authUser?.id);
     res.status(200).json(result);
   } catch (error) {
     next(error);

@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { LoadingPanel } from "@/components/ui/loading-panel";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { ApiError, commerceApi } from "@/services/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -58,6 +59,7 @@ type FormMode = "create" | "edit";
 
 export function AdminCategoriesClient() {
   const [categories, setCategories] = useState<AdminCategory[]>([]);
+  const listRequestId = useRef(0);
   const [isLoading, setIsLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [listMessage, setListMessage] = useState<string | null>(null);
@@ -72,20 +74,23 @@ export function AdminCategoriesClient() {
   const [isSlugManuallyEdited, setIsSlugManuallyEdited] = useState(false);
 
   async function loadCategories() {
+    const requestId = ++listRequestId.current;
     setIsLoading(true);
     setListError(null);
 
     try {
       const response = await commerceApi.admin.categories.list<ListCategoriesResponse>();
+      if (requestId !== listRequestId.current) return;
       setCategories(response.data);
     } catch (error) {
+      if (requestId !== listRequestId.current) return;
       if (error instanceof ApiError) {
         setListError(error.message);
       } else {
         setListError("Unable to load categories.");
       }
     } finally {
-      setIsLoading(false);
+      if (requestId === listRequestId.current) setIsLoading(false);
     }
   }
 
@@ -266,10 +271,11 @@ export function AdminCategoriesClient() {
           </div>
         ) : null}
 
-        {isLoading ? (
-          <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4 text-sm text-[var(--muted)]">
-            Loading categories...
-          </div>
+        {isLoading && categories.length > 0 ? (
+          <p className="sr-only" role="status">Refreshing categories...</p>
+        ) : null}
+        {isLoading && categories.length === 0 ? (
+          <div className="mt-4"><LoadingPanel label="Loading categories..." rows={6} /></div>
         ) : categories.length === 0 ? (
           <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4 text-sm text-[var(--muted)]">
             No categories found.

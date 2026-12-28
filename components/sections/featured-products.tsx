@@ -3,22 +3,23 @@ import { products as fallbackProducts } from "@/lib/products";
 import { sortStorefrontProducts } from "@/lib/storefront-product-order";
 import { ProductShelfCarousel } from "@/components/product/product-shelf-carousel";
 
-export async function FeaturedProducts() {
-  const isProduction = process.env.NODE_ENV === "production";
-  let featuredProducts = isProduction
-    ? []
-    : sortStorefrontProducts(fallbackProducts.filter((product) => product.isFeatured));
-
+export async function loadFeaturedProducts() {
   try {
     const response = await fetchProducts({
       featured: true,
       sort: "popular",
       limit: 12
     });
-    featuredProducts = response.data;
+    return response.data;
   } catch {
-    // Keep bundled fallback for development only.
+    return process.env.NODE_ENV === "production"
+      ? []
+      : sortStorefrontProducts(fallbackProducts.filter((product) => product.isFeatured));
   }
+}
+
+export async function FeaturedProducts({ products }: { products: ReturnType<typeof loadFeaturedProducts> }) {
+  const featuredProducts = await products;
 
   if (featuredProducts.length === 0) {
     return null;

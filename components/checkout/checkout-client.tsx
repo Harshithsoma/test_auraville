@@ -1,10 +1,12 @@
 "use client";
 
+import { LoadingPanel } from "@/components/ui/loading-panel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ApiError, commerceApi } from "@/services/api";
+import { ApiError, commerceApi, getAuthContext } from "@/services/api";
 import { useCartPricing } from "@/hooks/use-cart-pricing";
 import { useCartStore } from "@/stores/cart-store";
+import { SessionRetry } from "@/components/auth/session-retry";
 import { useAuthStore } from "@/stores/auth-store";
 import { useHasMounted } from "@/hooks/use-has-mounted";
 import { Button } from "@/components/ui/button";
@@ -36,6 +38,7 @@ type CheckoutOrderResponse = {
       status: string;
       createdAt: string;
     };
+    guestCheckoutToken?: string;
     pricing: {
       subtotal: number;
       promoDiscount: number;
@@ -57,8 +60,9 @@ type CheckoutOrderResponse = {
 type VerifyPaymentResponse = {
   data: {
     orderId: string;
-    status: "confirmed";
+    status: "confirmed" | "packed" | "shipped" | "out_for_delivery" | "delivered";
     paymentStatus: "paid";
+    cartReconciled: boolean;
   };
 };
 
@@ -418,18 +422,19 @@ export default function CheckoutClient() {
   const router = useRouter();
   const hasMounted = useHasMounted();
   const items = useCartStore((state) => state.items);
-  const clearCart = useCartStore((state) => state.clearCart);
   const promoCode = useCartStore((state) => state.promoCode);
   const user = useAuthStore((state) => state.user);
   const isAuthHydrating = useAuthStore((state) => state.isHydrating);
   const hasAuthHydrated = useAuthStore((state) => state.hasHydrated);
-  const { summary, enrichedItems, pricingError, isBackendPricing, isPricingLoading } = useCartPricing();
+  const { summary, enrichedItems, pricingError, isBackendPricing, isPricingLoading, canCheckout, accountCartReady, cartSyncError } = useCartPricing();
 
+  const retryAccountCart = useCartStore(state => state.retryAccountCart);
   const [contact, setContact] = useState<ContactFormState>(EMPTY_CONTACT);
   const [shippingAddress, setShippingAddress] = useState<AddressFormState>(EMPTY_ADDRESS);
   const [errors, setErrors] = useState<CheckoutErrors>({});
   const [addressNotice, setAddressNotice] = useState<string | null>(null);
   const [savedAddresses, setSavedAddresses] = useState<UserAddress[]>([]);
+  const [addressOwnerId, setAddressOwnerId] = useState<string | null | undefined>(undefined);
   const [isLoadingAddresses, setIsLoadingAddresses] = useState(false);
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [useNewAddress, setUseNewAddress] = useState(false);
@@ -438,6 +443,11 @@ export default function CheckoutClient() {
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
+  const [verificationPending, setVerificationPending] = useState(false);
+  const [retryAvailable, setRetryAvailable] = useState(false);
+  const retryVerification = useRef<(() => Promise<void>) | null>(null);
+  const confirmationStarted = useRef(false);
+  const submittingRef = useRef(false);
   const paymentSessionRef = useRef(0);
   const paymentModalOpenRef = useRef(false);
   const modalWatchdogRef = useRef<number | null>(null);
@@ -450,8 +460,8 @@ export default function CheckoutClient() {
   );
 
   const canSubmit = useMemo(() => {
-    return items.length > 0 && !isSubmitting && !isPaymentModalOpen && !hasUnavailableItems;
-  }, [hasUnavailableItems, isSubmitting, isPaymentModalOpen, items.length]);
+    return canCheckout && addressOwnerId === (user?.id ?? null) && items.length > 0 && !isSubmitting && !isPaymentModalOpen && !hasUnavailableItems && !verificationPending;
+  }, [addressOwnerId, canCheckout, user?.id, hasUnavailableItems, isSubmitting, isPaymentModalOpen, items.length, verificationPending]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -478,11 +488,14 @@ export default function CheckoutClient() {
   }, [user]);
 
   useEffect(() => {
+    setAddressOwnerId(undefined);
+    setSavedAddresses([]);
+    setSelectedAddressId(null);
+    setShippingAddress(EMPTY_ADDRESS);
     if (!user) {
-      setSavedAddresses([]);
-      setSelectedAddressId(null);
+      setAddressOwnerId(null);
+      setIsLoadingAddresses(false);
       setUseNewAddress(true);
-      setShippingAddress(EMPTY_ADDRESS);
       return;
     }
 
@@ -513,6 +526,7 @@ export default function CheckoutClient() {
         setShippingAddress(EMPTY_ADDRESS);
       } finally {
         if (!cancelled) {
+          setAddressOwnerId(user?.id ?? null);
           setIsLoadingAddresses(false);
         }
       }
@@ -669,7 +683,7 @@ export default function CheckoutClient() {
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || submittingRef.current || confirmationStarted.current) return;
 
     setCheckoutError(null);
     setAddressNotice(null);
@@ -692,6 +706,13 @@ export default function CheckoutClient() {
       return;
     }
 
+    submittingRef.current = true;
+    const checkout = { userId: user?.id ?? null, items, promoCode };
+    const authContext = getAuthContext();
+    const sessionMatches = () => {
+      const auth = useAuthStore.getState();
+      return auth.hasHydrated && !auth.isHydrating && auth.user?.id === user?.id;
+    };
     const currentSession = paymentSessionRef.current + 1;
     paymentSessionRef.current = currentSession;
     paymentModalOpenRef.current = false;
@@ -700,6 +721,11 @@ export default function CheckoutClient() {
 
     try {
       await maybeSaveAddressForLoggedInUser();
+      const cart = useCartStore.getState();
+      if (!sessionMatches() || getAuthContext() !== authContext || cart.items !== items || cart.promoCode !== promoCode || cart.isAccountCartSyncing) {
+        resetPaymentState("Your cart or session changed. Review checkout before paying.");
+        return;
+      }
 
       const orderResponse = await commerceApi.checkout.createOrder<
         CheckoutOrderResponse,
@@ -741,7 +767,15 @@ export default function CheckoutClient() {
           country: shippingAddress.country.trim()
         }
       });
+      if (!sessionMatches() || getAuthContext() !== authContext) {
+        resetPaymentState("Your session changed before payment opened. Review checkout again.");
+        return;
+      }
       const scriptLoaded = await loadRazorpayScript();
+      if (!sessionMatches() || getAuthContext() !== authContext) {
+        resetPaymentState("Your session changed before payment opened. Review checkout again.");
+        return;
+      }
       if (!scriptLoaded || !window.Razorpay) {
         resetPaymentState("Payment window could not be opened. Please try again.");
         return;
@@ -771,56 +805,104 @@ export default function CheckoutClient() {
         modal: {
           ondismiss: () => {
             try {
-              if (paymentSessionRef.current !== currentSession) return;
+              if (paymentSessionRef.current !== currentSession || confirmationStarted.current) return;
               resetPaymentState(PAYMENT_CANCELLED_MESSAGE);
             } catch {
               resetPaymentState(PAYMENT_CANCELLED_MESSAGE);
             }
           }
         },
-        handler: async (response) => {
-          if (paymentSessionRef.current !== currentSession) return;
-          try {
+        handler: (response) => {
+          if (paymentSessionRef.current !== currentSession || confirmationStarted.current) return;
+          confirmationStarted.current = true;
+          setVerificationPending(true);
+
+          const payload = {
+            orderId: order.id,
+            razorpayOrderId: response.razorpay_order_id,
+            razorpayPaymentId: response.razorpay_payment_id,
+            razorpaySignature: response.razorpay_signature,
+            guestCheckoutToken: orderResponse.data.guestCheckoutToken
+          };
+
+          const isCurrent = () => mountedRef.current && paymentSessionRef.current === currentSession &&
+            sessionMatches() && (checkout.userId !== null || getAuthContext() === authContext);
+          const isRetryable = (error: unknown) => !(error instanceof ApiError) || error.status >= 500 ||
+            error.status === 429 || error.code === "PAYMENT_CAPTURE_PENDING";
+
+          const waitForOriginalAccount = () => {
+            setRetryAvailable(true);
+            resetPaymentState("Return to the original checkout account before checking payment.");
+          };
+          let active = false;
+          const verify = async () => {
+            if (active || !mountedRef.current) return;
+            if (!isCurrent()) {
+              waitForOriginalAccount();
+              return;
+            }
+            active = true;
+            setRetryAvailable(false);
+            setCheckoutError(null);
             resetPaymentState(undefined, { keepSubmitting: true });
-            await commerceApi.payments.verify<
-              VerifyPaymentResponse,
-              {
-                orderId: string;
-                razorpayOrderId: string;
-                razorpayPaymentId: string;
-                razorpaySignature: string;
-              }
-            >({
-              orderId: order.id,
-              razorpayOrderId: response.razorpay_order_id,
-              razorpayPaymentId: response.razorpay_payment_id,
-              razorpaySignature: response.razorpay_signature
-            });
 
-            let cartRefreshWarning: string | undefined;
             try {
-              await clearCart();
-            } catch {
-              cartRefreshWarning = "Your order was placed, but we could not refresh your cart. Please reload.";
-            }
+              let result: VerifyPaymentResponse;
+              try {
+                result = await commerceApi.payments.verify<VerifyPaymentResponse, typeof payload>(payload, AbortSignal.timeout(15_000));
+              } catch (error) {
+                if (!isCurrent() || !isRetryable(error)) throw error;
+                result = await commerceApi.payments.verify<VerifyPaymentResponse, typeof payload>(payload, AbortSignal.timeout(15_000));
+              }
+              if (!isCurrent()) {
+                waitForOriginalAccount();
+                return;
+              }
+              if (result.data.orderId !== order.id || result.data.paymentStatus !== "paid") {
+                throw new Error("Unconfirmed payment response");
+              }
 
-            sessionStorage.setItem(
-              "auraville-last-order-reference",
-              JSON.stringify({
-                id: order.id,
-                total: orderResponse.data.pricing.total,
-                cartRefreshWarning
-              })
-            );
-            resetPaymentState();
-            router.push(`/order-success?order=${encodeURIComponent(order.id)}`);
-          } catch (verifyError) {
-            if (verifyError instanceof ApiError) {
-              resetPaymentState(verifyError.message);
-            } else {
-              resetPaymentState("Payment verification failed. Your cart is still saved.");
+              let cartRefreshWarning: string | undefined;
+              try {
+                const refreshed = checkout.userId !== null && !result.data.cartReconciled
+                  ? false : await useCartStore.getState().reconcileCheckoutCart(checkout, isCurrent);
+                if (!refreshed) cartRefreshWarning = "Your order is confirmed. Review any remaining cart items before checking out again.";
+              } catch {
+                cartRefreshWarning = "Your order is confirmed, but we could not refresh your cart. Please reload.";
+              }
+              if (!isCurrent()) {
+                waitForOriginalAccount();
+                return;
+              }
+
+              try {
+                sessionStorage.setItem("auraville-last-order-reference", JSON.stringify({
+                  id: order.id, total: orderResponse.data.pricing.total, cartRefreshWarning
+                }));
+              } catch {
+                // Storage failure does not change the trusted payment result.
+              }
+              retryVerification.current = null;
+              clearRazorpayArtifacts();
+              router.push("/order-success?order=" + encodeURIComponent(order.id));
+            } catch (error) {
+              if (!mountedRef.current) return;
+              if (error instanceof ApiError && error.code === "PAYMENT_FAILED") {
+                confirmationStarted.current = false;
+                setVerificationPending(false);
+                retryVerification.current = null;
+                resetPaymentState(PAYMENT_FAILED_MESSAGE);
+                return;
+              }
+              setRetryAvailable(true);
+              resetPaymentState("Payment could not be confirmed yet. Check its status before placing another order.");
+            } finally {
+              active = false;
             }
-          }
+          };
+
+          retryVerification.current = verify;
+          void verify();
         }
       };
 
@@ -856,7 +938,7 @@ export default function CheckoutClient() {
       }
       razorpayInstance.on("payment.failed", (payload) => {
         try {
-          if (paymentSessionRef.current !== currentSession) return;
+          if (paymentSessionRef.current !== currentSession || confirmationStarted.current) return;
           const failureMessage = parseRazorpayFailureMessage(payload);
           resetPaymentState(failureMessage || PAYMENT_FAILED_MESSAGE);
         } catch {
@@ -884,12 +966,20 @@ export default function CheckoutClient() {
       } else {
         resetPaymentState("Unable to create order right now. Please try again.");
       }
+    } finally {
+      submittingRef.current = false;
     }
   }
 
   if (!hasMounted || isAuthHydrating || !hasAuthHydrated) {
-    return <div className="rounded-lg border border-[var(--line)] bg-white p-8">Preparing checkout...</div>;
+    return <SessionRetry><LoadingPanel label="Preparing checkout..." rows={4} /></SessionRetry>;
   }
+
+  if (addressOwnerId !== (user?.id ?? null)) return <LoadingPanel label="Preparing checkout..." rows={4} />;
+
+  if (!accountCartReady && !verificationPending) return cartSyncError ? (
+    <div role="status"><p>{cartSyncError}</p><Button type="button" onClick={() => void retryAccountCart()}>Retry cart</Button></div>
+  ) : <LoadingPanel label="Loading your saved cart..." rows={4} />;
 
   return (
     <form className="grid gap-8 lg:grid-cols-[1fr_380px]" noValidate onSubmit={handleSubmit}>
@@ -1172,6 +1262,11 @@ export default function CheckoutClient() {
           </p>
         ) : null}
 
+        {retryAvailable ? (
+          <Button className="mt-4" type="button" disabled={isSubmitting} onClick={() => void retryVerification.current?.()}>
+            Check payment status
+          </Button>
+        ) : null}
         <Button className="mt-8 w-full sm:w-auto" disabled={!canSubmit || isPricingLoading} type="submit">
           {isSubmitting
             ? "Processing payment..."

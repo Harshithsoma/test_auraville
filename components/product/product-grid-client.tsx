@@ -1,273 +1,155 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
-import { ApiError } from "@/services/api";
-import { fetchProducts } from "@/lib/catalog-api";
-import type { Product } from "@/types/product";
+import { useRef, useState, useTransition, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { fetchProducts, type ProductsListResponse } from "@/lib/catalog-api";
+import { MAX_CATALOG_PRICE, parseShopFilters, shopUrl, SHOP_PAGE_SIZE, type ShopFilters } from "@/lib/shop-filters";
 import { ProductCard } from "@/components/product/product-card";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/input";
-import { formatPrice } from "@/components/ui/price";
-
-type SortKey = "popular" | "newest" | "price-asc" | "price-desc";
+import { Input, Select } from "@/components/ui/input";
 
 type ProductGridClientProps = {
-  initialProducts: Product[];
+  filters: ShopFilters;
+  initial: ProductsListResponse | null;
   initialCategories: string[];
-  initialTotal: number;
-  initialTotalPages: number;
-  minPrice: number;
-  maxPrice: number;
+  initialError?: string;
 };
 
-const pageSize = 6;
-
-export function ProductGridClient({
-  initialProducts,
-  initialCategories,
-  initialTotal,
-  initialTotalPages,
-  minPrice,
-  maxPrice
-}: ProductGridClientProps) {
-  const searchParams = useSearchParams();
-  const categoryFromUrl = searchParams.get("category");
-  const searchFromUrl = searchParams.get("search") ?? "";
-  const [category, setCategory] = useState<string | "All">(
-    categoryFromUrl && initialCategories.includes(categoryFromUrl) ? categoryFromUrl : "All"
-  );
-  const [sort, setSort] = useState<SortKey>("newest");
-  const [price, setPrice] = useState(maxPrice);
-  const [products, setProducts] = useState<Product[]>(initialProducts);
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(initialTotal);
-  const [totalPages, setTotalPages] = useState(initialTotalPages);
-  const [isLoading, setIsLoading] = useState(false);
+export function ProductGridClient({ filters, initial, initialCategories, initialError }: ProductGridClientProps) {
+  const router = useRouter();
+  const [navigating, startNavigation] = useTransition();
+  const [minPrice, setMinPrice] = useState(filters.minPrice?.toString() ?? "");
+  const [maxPrice, setMaxPrice] = useState(filters.maxPrice?.toString() ?? "");
+  const [extra, setExtra] = useState<ProductsListResponse["data"]>([]);
+  const [nextPagination, setPagination] = useState<ProductsListResponse["pagination"]>();
+  const pagination = nextPagination ?? initial?.pagination;
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const hasUsedInitialServerPageRef = useRef(false);
+  const [error, setError] = useState<string | undefined>();
+  const loadInProgress = useRef(false);
+  const visibleProducts = [...(initial?.data ?? []), ...extra];
+  const categories = Array.from(new Set([...initialCategories, ...(filters.category ? [filters.category] : [])]));
 
-  useEffect(() => {
-    const nextCategory = categoryFromUrl && initialCategories.includes(categoryFromUrl) ? categoryFromUrl : "All";
-    setCategory(nextCategory);
-  }, [categoryFromUrl, initialCategories]);
-
-  useEffect(() => {
-    const canUseInitialServerPage = !categoryFromUrl && !searchFromUrl && category === "All" && sort === "newest";
-    if (!hasUsedInitialServerPageRef.current) {
-      hasUsedInitialServerPageRef.current = true;
-      if (canUseInitialServerPage) {
-        return;
-      }
+  function navigate(next: ShopFilters) {
+    setError(undefined);
+    const link = shopUrl(next);
+    if (link === window.location.pathname + window.location.search) {
+      if (initialError) startNavigation(() => router.refresh());
+      return;
     }
-
-    let isCancelled = false;
-
-    async function loadFirstPage() {
-      setIsLoading(true);
-      setLoadError(null);
-      try {
-        const response = await fetchProducts({
-          page: 1,
-          limit: pageSize,
-          category: category === "All" ? undefined : category,
-          sort,
-          search: searchFromUrl || undefined
-        });
-        if (isCancelled) {
-          return;
-        }
-
-        setProducts(response.data);
-        setPage(1);
-        setTotalPages(response.pagination.totalPages);
-        setTotal(response.pagination.total);
-      } catch (error) {
-        if (isCancelled) {
-          return;
-        }
-
-        setProducts(initialProducts);
-        setPage(1);
-        setTotalPages(initialTotalPages);
-        setTotal(initialTotal);
-        if (error instanceof ApiError) {
-          setLoadError(error.message);
-        } else {
-          setLoadError("Unable to load products right now.");
-        }
-      } finally {
-        if (!isCancelled) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    void loadFirstPage();
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [category, categoryFromUrl, initialProducts, initialTotal, initialTotalPages, searchFromUrl, sort]);
-
-  const filteredProducts = useMemo(() => {
-    return products.filter((product) => product.price <= price);
-  }, [price, products]);
-
-  const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
-  const visibleProducts = filteredProducts;
-
-  function updateCategory(value: string | "All") {
-    setCategory(value);
-    setPage(1);
+    startNavigation(() => router.push(link, { scroll: false }));
   }
 
-  function updateSort(value: SortKey) {
-    setSort(value);
-    setPage(1);
+  function applyPrices(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parsed = parseShopFilters({
+      ...filters,
+      minPrice: minPrice.trim() || undefined,
+      maxPrice: maxPrice.trim() || undefined
+    });
+    if (parsed.error) { setError(parsed.error); return; }
+    navigate(parsed.filters);
+  }
+
+  async function loadMore() {
+    if (!pagination || pagination.page >= pagination.totalPages || loadInProgress.current || navigating) return;
+    loadInProgress.current = true;
+    setIsLoadingMore(true);
+    setError(undefined);
+    try {
+      const result = await fetchProducts({ ...filters, page: pagination.page + 1, limit: SHOP_PAGE_SIZE });
+      setExtra(current => {
+        const seen = new Set([...(initial?.data ?? []), ...current].map(product => product.id));
+        return [...current, ...result.data.filter(product => !seen.has(product.id))];
+      });
+      setPagination(result.pagination);
+    } catch {
+      setError("Unable to load more products right now.");
+    } finally {
+      setIsLoadingMore(false);
+      loadInProgress.current = false;
+    }
   }
 
   return (
     <div className="grid gap-8 lg:grid-cols-[260px_1fr]">
       <aside className="h-fit rounded-lg border border-[var(--line)] bg-white p-5 lg:sticky lg:top-28">
         <div>
-          <label className="text-sm font-semibold" htmlFor="category">
-            Category
-          </label>
-          <Select
-            className="mt-2"
-            id="category"
-            value={category}
-            onChange={(event) => updateCategory(event.target.value as string | "All")}
-          >
-            <option value="All">All categories</option>
-            {initialCategories.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
+          <label className="text-sm font-semibold" htmlFor="category">Category</label>
+          <Select className="mt-2" id="category" value={filters.category ?? ""} disabled={navigating}
+            onChange={event => navigate({ ...filters, category: event.target.value || undefined })}>
+            <option value="">All categories</option>
+            {categories.map(category => <option key={category} value={category}>{category}</option>)}
           </Select>
         </div>
-
         <div className="mt-6">
-          <label className="text-sm font-semibold" htmlFor="sort">
-            Sort
-          </label>
-          <Select
-            className="mt-2"
-            id="sort"
-            value={sort}
-            onChange={(event) => updateSort(event.target.value as SortKey)}
-          >
+          <label className="text-sm font-semibold" htmlFor="sort">Sort</label>
+          <Select className="mt-2" id="sort" value={filters.sort} disabled={navigating}
+            onChange={event => navigate({ ...filters, sort: event.target.value as ShopFilters["sort"] })}>
             <option value="popular">Popular</option>
             <option value="newest">Newest</option>
             <option value="price-asc">Price: low to high</option>
             <option value="price-desc">Price: high to low</option>
           </Select>
         </div>
-
-        <div className="mt-6">
-          <label className="text-sm font-semibold" htmlFor="price">
-            Price up to {formatPrice(price)}
-          </label>
-          <input
-            aria-label="Filter by maximum price"
-            className="mt-4 w-full accent-[var(--leaf)]"
-            id="price"
-            max={maxPrice}
-            min={minPrice}
-            step="50"
-            type="range"
-            value={price}
-            onChange={(event) => {
-              setPrice(Number(event.target.value));
-              setPage(1);
-            }}
-          />
-          <div className="mt-2 flex justify-between text-xs text-[var(--muted)]">
-            <span>{formatPrice(minPrice)}</span>
-            <span>{formatPrice(maxPrice)}</span>
-          </div>
-        </div>
+        <form className="mt-6" onSubmit={applyPrices}>
+          <fieldset disabled={navigating}>
+            <legend className="text-sm font-semibold">Price range (₹)</legend>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <label className="text-xs text-[var(--muted)]">
+                Minimum price
+                <Input className="mt-1" type="number" min={0} max={MAX_CATALOG_PRICE} step={1}
+                  value={minPrice} onChange={event => setMinPrice(event.target.value)} />
+              </label>
+              <label className="text-xs text-[var(--muted)]">
+                Maximum price
+                <Input className="mt-1" type="number" min={0} max={MAX_CATALOG_PRICE} step={1}
+                  value={maxPrice} onChange={event => setMaxPrice(event.target.value)} />
+              </label>
+            </div>
+            <Button className="mt-3 w-full" type="submit" variant="secondary">Apply price range</Button>
+          </fieldset>
+        </form>
       </aside>
 
-      <section aria-live="polite">
+      <section aria-live="polite" aria-busy={navigating || isLoadingMore}>
         <div className="flex flex-col justify-between gap-3 border-b border-[var(--line)] pb-5 sm:flex-row sm:items-center">
           <p className="text-sm text-[var(--muted)]">
-            {filteredProducts.length} shown of {total} {total === 1 ? "product" : "products"}
+            {navigating ? "Updating products..." : pagination
+              ? `${visibleProducts.length} shown of ${pagination.total} ${pagination.total === 1 ? "product" : "products"}`
+              : "Products unavailable"}
           </p>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => {
-              setCategory("All");
-              setSort("newest");
-              setPrice(maxPrice);
-              setPage(1);
-            }}
-          >
-            Reset filters
-          </Button>
+          <Button type="button" variant="ghost" disabled={navigating} onClick={() => {
+            setMinPrice(""); setMaxPrice("");
+            navigate({ sort: "newest" });
+          }}>Reset filters</Button>
         </div>
 
-        {loadError ? (
-          <div className="mt-6 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-4 text-sm text-[#a84843]">
-            {loadError}
+        {error || initialError ? (
+          <div role="status" className="mt-6 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-4 text-sm text-[#a84843]">
+            {error ?? initialError}
+            {initialError && !initial ? (
+              <button className="focus-ring ml-2 underline" type="button"
+                onClick={() => startNavigation(() => router.refresh())}>Retry</button>
+            ) : null}
           </div>
         ) : null}
 
-        {isLoading && visibleProducts.length === 0 ? (
-          <div className="mt-8 rounded-lg border border-[var(--line)] bg-white p-8 text-center">
-            <h2 className="text-xl font-semibold">Loading products...</h2>
-          </div>
-        ) : visibleProducts.length > 0 ? (
+        {visibleProducts.length ? (
           <div className="mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
             {visibleProducts.map((product, index) => (
               <ProductCard key={product.id} priority={index < 3} product={product} />
             ))}
           </div>
-        ) : (
+        ) : !initialError && !navigating ? (
           <div className="mt-8 rounded-lg border border-[var(--line)] bg-white p-8 text-center">
             <h2 className="text-xl font-semibold">No products match this filter.</h2>
             <p className="mt-2 text-sm text-[var(--muted)]">Reset filters to see the full palmyra range.</p>
           </div>
-        )}
+        ) : null}
 
-        {page < totalPages && pageCount >= 1 ? (
+        {pagination && pagination.page < pagination.totalPages ? (
           <div className="mt-10 flex justify-center">
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={isLoadingMore}
-              onClick={async () => {
-                const nextPage = page + 1;
-                setIsLoadingMore(true);
-                setLoadError(null);
-                try {
-                  const response = await fetchProducts({
-                    page: nextPage,
-                    limit: pageSize,
-                    category: category === "All" ? undefined : category,
-                    sort,
-                    search: searchFromUrl || undefined
-                  });
-
-                  setProducts((current) => [...current, ...response.data]);
-                  setPage(nextPage);
-                  setTotalPages(response.pagination.totalPages);
-                  setTotal(response.pagination.total);
-                } catch (error) {
-                  if (error instanceof ApiError) {
-                    setLoadError(error.message);
-                  } else {
-                    setLoadError("Unable to load more products right now.");
-                  }
-                } finally {
-                  setIsLoadingMore(false);
-                }
-              }}
-            >
+            <Button type="button" variant="secondary" disabled={navigating || isLoadingMore} onClick={() => void loadMore()}>
               {isLoadingMore ? "Loading..." : "Load more"}
             </Button>
           </div>

@@ -5,47 +5,6 @@ import { ApiError, commerceApi } from "@/services/api";
 import { Button } from "@/components/ui/button";
 import { formatPrice } from "@/components/ui/price";
 
-type AdminOrderSummary = {
-  id: string;
-  status: "pending" | "confirmed" | "packed" | "shipped" | "out_for_delivery" | "delivered" | "cancelled" | "payment_failed";
-  pricing: {
-    total: number;
-  };
-  payment: {
-    status: "created" | "paid" | "failed" | "refunded" | null;
-  };
-};
-
-type ListOrdersResponse = {
-  data: AdminOrderSummary[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-};
-
-type AdminVariant = {
-  stock: number;
-  isActive: boolean;
-};
-
-type AdminProduct = {
-  variants: AdminVariant[];
-  isActive: boolean;
-};
-
-type ListProductsResponse = {
-  data: AdminProduct[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-};
-
 type DashboardMetrics = {
   totalOrders: number;
   todayOrders: number;
@@ -54,15 +13,6 @@ type DashboardMetrics = {
   lowStockProducts: number;
 };
 
-const LOW_STOCK_THRESHOLD = 10;
-const SUCCESSFUL_ORDER_STATUSES = new Set([
-  "confirmed",
-  "packed",
-  "shipped",
-  "out_for_delivery",
-  "delivered"
-]);
-
 function getTodayRangeIso() {
   const now = new Date();
   const start = new Date(now);
@@ -70,54 +20,9 @@ function getTodayRangeIso() {
   const end = new Date(now);
   end.setHours(23, 59, 59, 999);
   return {
-    from: start.toISOString(),
-    to: end.toISOString()
+    dateFrom: start.toISOString(),
+    dateTo: end.toISOString()
   };
-}
-
-async function loadAllTodayOrders(): Promise<AdminOrderSummary[]> {
-  const { from, to } = getTodayRangeIso();
-  const first = await commerceApi.admin.orders.list<ListOrdersResponse>({
-    page: 1,
-    limit: 100,
-    dateFrom: from,
-    dateTo: to
-  });
-
-  let all = [...first.data];
-  for (let page = 2; page <= first.pagination.totalPages; page += 1) {
-    const response = await commerceApi.admin.orders.list<ListOrdersResponse>({
-      page,
-      limit: 100,
-      dateFrom: from,
-      dateTo: to
-    });
-    all = [...all, ...response.data];
-  }
-  return all;
-}
-
-async function loadLowStockProductsCount(): Promise<number> {
-  const first = await commerceApi.admin.products.list<ListProductsResponse>({
-    page: 1,
-    limit: 100,
-    isActive: true
-  });
-
-  let products = [...first.data];
-  for (let page = 2; page <= first.pagination.totalPages; page += 1) {
-    const response = await commerceApi.admin.products.list<ListProductsResponse>({
-      page,
-      limit: 100,
-      isActive: true
-    });
-    products = [...products, ...response.data];
-  }
-
-  return products.filter((product) => {
-    const activeVariants = product.variants.filter((variant) => variant.isActive);
-    return activeVariants.some((variant) => variant.stock <= LOW_STOCK_THRESHOLD);
-  }).length;
 }
 
 export function AdminDashboardClient() {
@@ -130,28 +35,8 @@ export function AdminDashboardClient() {
     setErrorMessage(null);
 
     try {
-      const [totalOrdersRes, pendingOrdersRes, todayOrders, lowStockProducts] = await Promise.all([
-        commerceApi.admin.orders.list<ListOrdersResponse>({ page: 1, limit: 1 }),
-        commerceApi.admin.orders.list<ListOrdersResponse>({ page: 1, limit: 1, status: "pending" }),
-        loadAllTodayOrders(),
-        loadLowStockProductsCount()
-      ]);
-
-      const todayRevenue = todayOrders
-        .filter(
-          (order) =>
-            order.payment.status === "paid" &&
-            SUCCESSFUL_ORDER_STATUSES.has(order.status)
-        )
-        .reduce((sum, order) => sum + order.pricing.total, 0);
-
-      setMetrics({
-        totalOrders: totalOrdersRes.pagination.total,
-        todayOrders: todayOrders.length,
-        todayRevenue,
-        pendingOrders: pendingOrdersRes.pagination.total,
-        lowStockProducts
-      });
+      const response = await commerceApi.admin.dashboard.metrics<{ data: DashboardMetrics }>(getTodayRangeIso());
+      setMetrics(response.data);
     } catch (error) {
       if (error instanceof ApiError) {
         setErrorMessage(error.message);

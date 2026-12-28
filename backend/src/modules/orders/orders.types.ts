@@ -1,3 +1,5 @@
+import type { PaymentMethod } from "../payments/payment-method";
+
 export type OrderItemView = {
   id: string;
   productId: string;
@@ -98,7 +100,7 @@ export type OrderDetailResponse = {
     items: OrderItemView[];
     pricing: CustomerOrderPricingView;
     shippingAddress: CustomerShippingAddressView;
-    payment: CustomerOrderPaymentView;
+    payment: (NonNullable<CustomerOrderPaymentView> & { method: PaymentMethod | null }) | null;
     status: OrderStatusView;
     fulfillmentStage: OrderFulfillmentStageView;
     createdAt: string;
