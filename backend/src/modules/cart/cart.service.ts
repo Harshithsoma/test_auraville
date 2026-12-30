@@ -1,5 +1,7 @@
 import { Prisma, type UserCartItem } from "@prisma/client";
 import { prisma } from "../../prisma/prisma.service";
+import { HttpError } from "../../utils/http-error";
+import { cartLineLimit } from "../../utils/input-schema";
 import { FREE_SHIPPING_THRESHOLD, SHIPPING_FEE } from "../../utils/pricing";
 import type {
   AccountCartResponse,
@@ -42,7 +44,7 @@ function toAccountCartResponse(items: UserCartItem[]): AccountCartResponse {
 }
 
 function itemKey(item: Pick<CartPriceItemInput, "productId" | "variantId">): string {
-  return `${item.productId}:${item.variantId}`;
+  return JSON.stringify([item.productId, item.variantId]);
 }
 
 function normalizeIncomingItems(items: CartPriceItemInput[]): CartPriceItemInput[] {
@@ -130,6 +132,9 @@ export async function addUserCartItem(
       }
     });
     const nextQuantity = (existing?.quantity ?? 0) + item.quantity;
+    if (!existing && await tx.userCartItem.count({ where: { userId } }) >= cartLineLimit) {
+      throw new HttpError(400, "Too many cart items", undefined, "CART_LIMIT");
+    }
 
     await enrichCartItems([{ ...item, quantity: nextQuantity }], tx);
 
@@ -226,10 +231,11 @@ export async function mergeUserCartItems(
 
       const normalizedItems = normalizeIncomingItems(incomingItems);
       const currentItems = await getRawUserCartItems(userId, tx);
-      const currentByKey = new Map(currentItems.map((item) => [itemKey(item), item]));
+      const currentByKey = new Map<string, CartPriceItemInput>(currentItems.map((item) => [itemKey(item), item]));
 
       for (const item of normalizedItems) {
         const existing = currentByKey.get(itemKey(item));
+        if (!existing && currentByKey.size >= cartLineLimit) continue;
         const nextQuantity = (existing?.quantity ?? 0) + item.quantity;
         const candidate = { ...item, quantity: nextQuantity };
 
@@ -258,6 +264,7 @@ export async function mergeUserCartItems(
             quantity: nextQuantity
           }
         });
+        currentByKey.set(itemKey(item), candidate);
       }
 
       await mergeOperationDb(tx).update({

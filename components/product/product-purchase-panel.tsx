@@ -134,7 +134,7 @@ export function ProductPurchasePanel({
 
   return (
     <div className="flex flex-col gap-3 lg:mt-5 lg:gap-0 lg:border-t lg:border-[var(--line)] lg:pt-5">
-      <section className="order-1 rounded-xl border border-[var(--line)] bg-[#fffaf0] p-4 lg:order-2 lg:mt-5 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0">
+      <section className="order-1 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 lg:order-2 lg:mt-5 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0">
         <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--muted)]">Price</p>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="text-2xl sm:text-3xl">
@@ -186,7 +186,7 @@ export function ProductPurchasePanel({
             sortedVariants.length > 1 ? "mt-2" : "mt-2 lg:mt-0"
           } text-sm text-[var(--muted)]`}
         >
-          Selected: <span className="font-semibold text-[var(--foreground)]">{selectedVariant.label}</span>
+          Selected: <span className="break-words font-semibold text-[var(--foreground)]">{selectedVariant.label}</span>
           {selectedVariantCanPurchase &&
           typeof selectedVariantStock === "number" &&
           selectedVariantStock > 0 &&
@@ -209,8 +209,8 @@ export function ProductPurchasePanel({
         </p>
       </section>
 
-      <section className="order-4 rounded-xl border border-[var(--line)] bg-[var(--rose)]/25 p-4 lg:order-3 lg:mt-5 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0">
-        <div className="grid grid-cols-[minmax(112px,0.72fr)_minmax(0,1.45fr)] items-end gap-2.5 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-3">
+      <section className="order-4 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 lg:order-3 lg:mt-5 lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0">
+        <div className="grid grid-cols-1 min-[390px]:grid-cols-[minmax(124px,0.72fr)_minmax(0,1.45fr)] items-end gap-2.5 lg:grid-cols-[auto_minmax(0,1fr)] lg:gap-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--muted)]">Quantity</p>
             <div className="mt-2">

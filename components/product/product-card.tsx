@@ -58,7 +58,7 @@ export function ProductCard({
   const variantIsActive = isVariantActive(variant);
   const canPurchase = variant ? variantIsActive && (availableStock ?? variant.stock ?? 0) > 0 : false;
   const marketingBadge = product.badgeLabel?.trim() ?? "";
-  const badgeText = !variantIsActive ? "Coming Soon" : !canPurchase ? "Out of Stock" : marketingBadge || null;
+  const badgeText = canPurchase ? marketingBadge : "";
   const secondaryImage = product.gallery.find((media) => media && media !== product.image);
   const hasMultipleVariants = sortedVariants.length > 1;
 
@@ -110,15 +110,15 @@ export function ProductCard({
   return (
     <article
       className={[
-        "flex w-full flex-col overflow-hidden rounded-lg border border-[var(--line)] bg-white transition active:scale-[0.99]",
+        "flex w-full flex-col overflow-hidden panel-surface",
         layout === "carousel" ? "h-full" : "h-full min-h-0"
       ].join(" ")}
     >
       <Link className="focus-ring group block rounded-lg transition active:opacity-90" href={`/product/${product.slug}`}>
-        <div className="relative aspect-square overflow-hidden bg-[var(--mint)]">
+        <div className="relative aspect-[5/4] overflow-hidden bg-[var(--mint)]">
           <Image
             alt={product.name}
-            className={`object-cover transition duration-500 ease-out ${secondaryImage ? "" : "md:group-hover:scale-[1.035]"}`}
+            className="object-cover"
             fill
             priority={priority}
             sizes="(min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw"
@@ -144,11 +144,11 @@ export function ProductCard({
 
       <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--line)] px-2.5 pb-2.5 pt-2.5 sm:px-3 sm:pb-3 sm:pt-3">
         <Link className="focus-ring block rounded-lg transition active:opacity-90" href={`/product/${product.slug}`}>
-          <h3 className="line-clamp-2 min-h-10 text-xs font-bold leading-5 sm:text-sm">{product.name}</h3>
+          <h3 className="min-h-10 break-words text-sm font-semibold leading-5">{product.name}</h3>
         </Link>
 
-        <div className="mt-1.5 flex min-h-5 items-center justify-between gap-2 text-[11px] text-[var(--muted)] sm:mt-2 sm:text-xs">
-          <span className="line-clamp-1 min-w-0">{hasMultipleVariants ? "Pack size" : variant?.label ?? "Pack"}</span>
+        <div className="mt-1.5 flex min-h-5 items-center flex-wrap justify-between gap-x-2 gap-y-1 text-[11px] text-[var(--muted)] sm:mt-2 sm:text-xs">
+          <span className="min-w-0 break-words">{hasMultipleVariants ? "Pack size" : variant?.label ?? "Pack"}</span>
           <div className="shrink-0 origin-right scale-[0.86] sm:scale-90">
             <RatingStars rating={product.rating} reviewCount={product.reviewCount} />
           </div>
@@ -165,11 +165,11 @@ export function ProductCard({
           />
         </div>
 
-        <div className="mt-2.5 text-[13px] sm:mt-3 sm:text-base">
+        <div className="mt-2.5 text-base sm:mt-3 sm:text-lg">
           {canPurchase ? (
             <PriceWithCompare compareAtPrice={compareAtPrice} currency={product.currency} value={displayPrice} />
           ) : (
-            <p className="font-bold">{!variantIsActive ? "Coming Soon" : "Out of Stock"}</p>
+            <p className="font-bold">{!variantIsActive ? "Coming soon" : "Sold out"}</p>
           )}
         </div>
 
@@ -185,7 +185,7 @@ export function ProductCard({
           {canPurchase ? (
             quantity === 0 ? (
               <button
-                className="focus-ring inline-flex h-9 w-full items-center justify-center rounded-lg border border-[var(--leaf)] bg-[var(--leaf)] px-3 text-xs font-semibold text-white transition active:scale-95 sm:h-10 sm:text-sm"
+                className="focus-ring inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--leaf)] bg-[var(--leaf)] px-3 text-xs font-semibold text-white motion-safe:transition-colors sm:text-sm"
                 type="button"
                 onClick={() => addToCart(true)}
               >
@@ -217,11 +217,11 @@ export function ProductCard({
             )
           ) : (
             <button
-              className="focus-ring inline-flex h-9 w-full cursor-not-allowed items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--mint)] px-3 text-xs font-semibold text-[var(--leaf-deep)] sm:h-10 sm:text-sm"
+              className="focus-ring inline-flex h-9 w-full cursor-not-allowed items-center justify-center rounded-lg border border-[var(--line)] bg-[var(--mint)] px-3 text-xs font-semibold text-[var(--leaf-deep)] sm:text-sm"
               type="button"
               disabled
             >
-              {!variantIsActive ? "Coming Soon" : "Out of Stock"}
+              {!variantIsActive ? "Coming soon" : "Sold out"}
             </button>
           )}
         </div>

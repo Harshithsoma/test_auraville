@@ -55,22 +55,22 @@ function getChipClass(isSelected: boolean, state: VariantState, surface: "card" 
   const sizing =
     surface === "pdp"
       ? "min-h-11 rounded-lg px-3 py-2"
-      : "min-h-9 rounded-md px-0.5 py-1.5 sm:px-1.5 md:px-0.5";
-  const base = `focus-ring min-w-0 border text-center font-semibold leading-tight transition active:scale-95 ${sizing}`;
+      : "min-h-11 rounded-md px-0.5 py-1.5 sm:px-1.5 md:px-0.5";
+  const base = `focus-ring min-w-0 border break-words text-center font-semibold leading-tight motion-safe:transition-colors ${sizing}`;
 
   if (isSelected && state === "available") {
-    return `${base} border-[var(--leaf)] bg-[var(--leaf)] text-white shadow-sm ring-2 ring-[var(--leaf)]/15`;
+    return `${base} border-[var(--leaf)] bg-[var(--leaf)] text-white`;
   }
 
   if (isSelected) {
-    return `${base} cursor-not-allowed border-[#c98f86] bg-[#fff7f6] text-[#8f5550] shadow-sm ring-2 ring-[#c98f86]/20`;
+    return `${base} cursor-not-allowed border-[var(--coral)] bg-[var(--rose)] text-[var(--coral)]`;
   }
 
   if (state !== "available") {
-    return `${base} cursor-not-allowed border-[#ead7d2] bg-[#fff8f7] text-[#9b5a50] opacity-80`;
+    return `${base} cursor-not-allowed border-[var(--line)] bg-[var(--rose)] text-[var(--coral)]`;
   }
 
-  return `${base} border-[var(--line)] bg-white text-[var(--leaf-deep)] hover:border-[var(--leaf)]`;
+  return `${base} border-[var(--control-line)] bg-[var(--surface)] text-[var(--leaf-deep)] hover:border-[var(--leaf)]`;
 }
 
 export function ProductVariantChips({

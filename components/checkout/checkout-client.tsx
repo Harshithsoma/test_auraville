@@ -1,9 +1,11 @@
 "use client";
 
+import { rememberReceipt } from "@/lib/checkout-receipt";
 import { LoadingPanel } from "@/components/ui/loading-panel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ApiError, commerceApi, getAuthContext } from "@/services/api";
+import { QuoteStatus } from "@/components/cart/quote-status";
 import { useCartPricing } from "@/hooks/use-cart-pricing";
 import { useCartStore } from "@/stores/cart-store";
 import { SessionRetry } from "@/components/auth/session-retry";
@@ -426,7 +428,7 @@ export default function CheckoutClient() {
   const user = useAuthStore((state) => state.user);
   const isAuthHydrating = useAuthStore((state) => state.isHydrating);
   const hasAuthHydrated = useAuthStore((state) => state.hasHydrated);
-  const { summary, enrichedItems, pricingError, isBackendPricing, isPricingLoading, canCheckout, accountCartReady, cartSyncError } = useCartPricing();
+  const { summary, hasQuote, enrichedItems, pricingError, isBackendPricing, isPricingPending, syncPricing, isPricingLoading, canCheckout, accountCartReady, cartSyncError } = useCartPricing();
 
   const retryAccountCart = useCartStore(state => state.retryAccountCart);
   const [contact, setContact] = useState<ContactFormState>(EMPTY_CONTACT);
@@ -697,7 +699,7 @@ export default function CheckoutClient() {
     }
 
     if (!isBackendPricing) {
-      setCheckoutError("Live cart pricing is required before payment. Please retry in a moment.");
+      setCheckoutError("Wait for your cart prices to be confirmed before paying.");
       return;
     }
 
@@ -875,13 +877,7 @@ export default function CheckoutClient() {
                 return;
               }
 
-              try {
-                sessionStorage.setItem("auraville-last-order-reference", JSON.stringify({
-                  id: order.id, total: orderResponse.data.pricing.total, cartRefreshWarning
-                }));
-              } catch {
-                // Storage failure does not change the trusted payment result.
-              }
+              rememberReceipt({ id: order.id, total: orderResponse.data.pricing.total, ownerId: checkout.userId, cartRefreshWarning });
               retryVerification.current = null;
               clearRazorpayArtifacts();
               router.push("/order-success?order=" + encodeURIComponent(order.id));
@@ -982,7 +978,7 @@ export default function CheckoutClient() {
   ) : <LoadingPanel label="Loading your saved cart..." rows={4} />;
 
   return (
-    <form className="grid gap-8 lg:grid-cols-[1fr_380px]" noValidate onSubmit={handleSubmit}>
+    <form className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_380px]" noValidate onSubmit={handleSubmit}>
       <section className="order-1 rounded-lg border border-[var(--line)] bg-white p-5 md:p-8 lg:col-start-1">
         <h2 className="text-2xl font-semibold">Secure checkout</h2>
         <p className="mt-2 text-sm text-[var(--muted)]">
@@ -1252,7 +1248,7 @@ export default function CheckoutClient() {
         <div className="rounded-lg border border-dashed border-[var(--line)] bg-[var(--mint)] p-5">
           <h3 className="font-semibold">4. Payment</h3>
           <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-            You will be redirected to Razorpay after we create a secure backend order.
+            Continue to Razorpay to pay securely. We’ll confirm your order after verifying payment.
           </p>
         </div>
 
@@ -1278,41 +1274,32 @@ export default function CheckoutClient() {
 
       <aside className="order-2 h-fit rounded-lg border border-[var(--line)] bg-white p-6 lg:sticky lg:top-28 lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <h2 className="text-xl font-semibold">3. Order Summary</h2>
-        {pricingError ? (
-          <p className="mt-3 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] px-3 py-2 text-xs font-semibold text-[var(--coral)]">
-            {pricingError}
-          </p>
-        ) : null}
-        {!isBackendPricing ? (
-          <p className="mt-3 rounded-lg border border-[var(--line)] bg-[var(--mint)] px-3 py-2 text-xs text-[var(--muted)]">
-            Live backend pricing is unavailable. Please refresh before paying.
-          </p>
-        ) : null}
-        <ul className="mt-5 space-y-4">
+        {!isBackendPricing ? <QuoteStatus previous={hasQuote} pending={isPricingPending} error={pricingError} onRetry={() => void syncPricing()} /> : null}
+        <ul className="mt-5 space-y-3">
           {enrichedItems.length > 0 ? (
             enrichedItems.map((item) => (
-              <li className="flex justify-between gap-4 text-sm" key={`${item.productId}-${item.variantId}`}>
+              <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 text-sm [overflow-wrap:anywhere]" key={`${item.productId}-${item.variantId}`}>
                 <span className="text-[var(--muted)]">
                   {item.quantity} x {item.name} ({item.variantLabel})
                   {!item.available || item.stock <= 0 || item.quantity > item.stock ? (
                     <span className="ml-2 font-semibold text-[var(--coral)]">(Unavailable)</span>
                   ) : null}
                 </span>
-                <span className="font-semibold">{formatPrice(item.lineTotal)}</span>
+                <span className="font-semibold">{item.hasPricingSnapshot ? formatPrice(item.lineTotal) : "—"}</span>
               </li>
             ))
           ) : (
             <li className="text-sm text-[var(--muted)]">Your cart is empty.</li>
           )}
         </ul>
-        <dl className="mt-6 space-y-4 border-t border-[var(--line)] pt-5 text-sm">
+        {hasQuote ? <dl className="numeric mt-6 space-y-3 border-t border-[var(--line)] pt-5 text-sm [&_dd]:shrink-0 [&_dt]:min-w-0 [&_dt]:break-words [&>div]:gap-2">
           <div className="flex justify-between">
             <dt className="text-[var(--muted)]">Subtotal</dt>
             <dd className="font-semibold">{formatPrice(summary.subtotal)}</dd>
           </div>
           {summary.promoDiscount > 0 ? (
             <div className="flex justify-between">
-              <dt className="text-[var(--muted)]">Promo ({summary.promoCode ?? promoCode})</dt>
+              <dt className="text-[var(--muted)]">Coupon ({summary.promoCode})</dt>
               <dd className="font-semibold text-[var(--leaf-deep)]">- {formatPrice(summary.promoDiscount)}</dd>
             </div>
           ) : null}
@@ -1321,10 +1308,10 @@ export default function CheckoutClient() {
             <dd className="font-semibold">{summary.shipping ? formatPrice(summary.shipping) : "Free"}</dd>
           </div>
           <div className="flex justify-between border-t border-[var(--line)] pt-4 text-base">
-            <dt className="font-semibold">Total</dt>
+            <dt className="font-semibold">{isBackendPricing ? "Total" : "Previous total"}</dt>
             <dd className="font-semibold">{formatPrice(summary.total)}</dd>
           </div>
-        </dl>
+        </dl> : null}
       </aside>
     </form>
   );

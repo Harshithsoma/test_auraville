@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
+import { confirmTestDatabase } from "./local-test-database";
 import { once } from "node:events";
 import test from "node:test";
 
 test("Phase 14A local refresh and account session boundary", { timeout: 20_000 }, async t => {
   assert.equal(process.env.RUN_PHASE14A_DB_TESTS, "1");
+  await confirmTestDatabase(["auraville_phase14a_lab"]);
   assert.equal(process.env.NODE_ENV, "test");
   const target = new URL(process.env.DATABASE_URL ?? "");
-  assert.equal(target.host + target.pathname, "127.0.0.1:55432/auraville_phase14a_lab");
+  assert.equal(target.pathname, "/auraville_phase14a_lab");
   assert.equal(process.env.RAZORPAY_API_BASE_URL, "http://127.0.0.1:8091");
   assert.equal(process.env.OTP_DELIVERY_MODE, "dev_log");
   const { prisma } = require("../src/prisma/prisma.service") as typeof import("../src/prisma/prisma.service");
@@ -26,7 +28,7 @@ test("Phase 14A local refresh and account session boundary", { timeout: 20_000 }
   const csrf = "fixture-csrf-only";
   async function establish(suffix: string, state: "live" | "expired" | "revoked" = "live") {
     const familyId = prefix + "-" + suffix;
-    const issued = signRefreshToken({ sub: owner.id, familyId });
+    const issued = signRefreshToken({ sub: owner.id, familyId, role: owner.role });
     await prisma.refreshToken.create({ data: {
       userId: owner.id, familyId, tokenHash: sha256(issued.token), expiresAt: state === "expired" ? new Date(0) : issued.expiresAt,
       revokedAt: state === "revoked" ? new Date() : null

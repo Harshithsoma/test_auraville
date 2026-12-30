@@ -173,7 +173,7 @@ export function AdminReviewsClient() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-sm font-semibold uppercase text-[var(--coral)]">Admin</p>
-          <h1 className="mt-2 text-3xl font-semibold">Reviews</h1>
+          <h1 className="mt-1 text-2xl font-semibold">Reviews</h1>
           <p className="mt-2 text-sm text-[var(--muted)]">Moderate testimonials and optional text from verified product ratings.</p>
         </div>
         <Button type="button" variant="secondary" onClick={() => void loadReviews()}>
@@ -258,8 +258,8 @@ export function AdminReviewsClient() {
         </div>
       ) : (
         <>
-          <div className="mt-4 hidden overflow-x-auto rounded-lg border border-[var(--line)] xl:block">
-            <table className="w-full min-w-[1180px] table-fixed text-sm">
+          <div tabIndex={0} role="region" aria-label="Reviews table" className="focus-ring mt-4 hidden overflow-x-auto rounded-lg border border-[var(--line)] xl:block">
+            <table className="w-full min-w-[920px] table-fixed text-sm">
               <colgroup>
                 <col className="w-[6%]" />
                 <col className="w-[16%]" />
@@ -272,14 +272,14 @@ export function AdminReviewsClient() {
               </colgroup>
               <thead className="bg-[var(--mint)] text-left text-xs uppercase tracking-wide text-[var(--muted)]">
                 <tr>
-                  <th className="px-3 py-3">Rating</th>
-                  <th className="px-3 py-3">Type / Product</th>
-                  <th className="px-3 py-3">Subject</th>
-                  <th className="px-3 py-3">Review text</th>
-                  <th className="px-3 py-3">Customer</th>
-                  <th className="px-3 py-3">Moderation</th>
-                  <th className="px-3 py-3">Created</th>
-                  <th className="px-3 py-3">Actions</th>
+                  <th scope="col" className="px-3 py-2">Rating</th>
+                  <th scope="col" className="px-3 py-3">Type / Product</th>
+                  <th scope="col" className="px-3 py-3">Subject</th>
+                  <th scope="col" className="px-3 py-3">Review text</th>
+                  <th scope="col" className="px-3 py-3">Customer</th>
+                  <th scope="col" className="px-3 py-3">Moderation</th>
+                  <th scope="col" className="px-3 py-3">Created</th>
+                  <th scope="col" className="px-3 py-3">Actions</th>
                 </tr>
               </thead>
               <tbody>

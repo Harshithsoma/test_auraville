@@ -89,42 +89,44 @@ export function AdminShell({ children }: AdminShellProps) {
   }
 
   return (
-    <div className="container-page py-8 md:py-12">
-      <div className="mb-6 rounded-xl border border-[var(--line)] bg-white p-4 shadow-sm md:hidden">
+    <div className="container-page admin-workspace py-5 lg:py-8">
+      <div className="panel-surface mb-4 p-3 lg:hidden">
         <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Admin navigation</p>
-        <div className="flex gap-2 overflow-x-auto pb-1">
+        <nav className="grid grid-cols-2 gap-1 sm:grid-cols-4" aria-label="Admin navigation">
           {adminNav.map((item) => {
             const active = isActive(pathname, item.href);
             return (
               <Link
-                className={`focus-ring whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                className={`focus-ring flex min-h-11 items-center rounded px-3 py-2 text-sm font-medium ${
                   active
-                    ? "bg-[var(--leaf-deep)] text-white active:scale-[0.98] active:opacity-90"
-                    : "border border-[var(--line)] bg-[var(--mint)] text-[var(--leaf-deep)] active:scale-[0.98] active:opacity-80"
+                    ? "bg-[var(--leaf-deep)] text-white"
+                    : "border border-[var(--line)] bg-[var(--mint)] text-[var(--leaf-deep)]"
                 }`}
-                href={item.href}
+                aria-current={active ? "page" : undefined}
+                  href={item.href}
                 key={item.href}
               >
                 {item.label}
               </Link>
             );
           })}
-        </div>
+        </nav>
       </div>
 
-      <div className="grid gap-6 md:grid-cols-[250px_1fr]">
-        <aside className="hidden h-fit rounded-xl border border-[var(--line)] bg-white p-4 shadow-sm md:sticky md:top-24 md:block">
+      <div className="grid gap-5 lg:grid-cols-[164px_minmax(0,1fr)]">
+        <aside className="panel-surface hidden h-fit p-3 lg:sticky lg:top-24 lg:block">
           <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Admin panel</p>
           <nav className="space-y-1" aria-label="Admin navigation">
             {adminNav.map((item) => {
               const active = isActive(pathname, item.href);
               return (
                 <Link
-                  className={`focus-ring block rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                  className={`focus-ring flex min-h-11 items-center rounded px-3 py-2 text-sm font-medium ${
                     active
-                      ? "bg-[var(--leaf-deep)] text-white active:scale-[0.99] active:opacity-90"
-                      : "text-[var(--leaf-deep)] hover:bg-[var(--mint)] active:scale-[0.99] active:opacity-80"
+                      ? "bg-[var(--leaf-deep)] text-white"
+                      : "text-[var(--leaf-deep)] hover:bg-[var(--mint)]"
                   }`}
+                  aria-current={active ? "page" : undefined}
                   href={item.href}
                   key={item.href}
                 >

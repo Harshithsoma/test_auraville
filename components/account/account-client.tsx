@@ -80,8 +80,8 @@ export function AccountClient() {
     if (isUpdatingPassword) return;
     setPasswordMessage("");
 
-    if (newPassword.length < 5) {
-      setPasswordMessage("New password must be at least 5 characters.");
+    if (newPassword.length < 15) {
+      setPasswordMessage("New password must be at least 15 characters.");
       return;
     }
 
@@ -102,6 +102,8 @@ export function AccountClient() {
         confirmPassword
       });
       setPasswordMessage(response.data.message);
+      await logout();
+      router.replace("/auth");
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -162,8 +164,8 @@ export function AccountClient() {
       return;
     }
 
-    if (otpPassword.length < 5) {
-      setPasswordMessage("New password must be at least 5 characters.");
+    if (otpPassword.length < 15) {
+      setPasswordMessage("New password must be at least 15 characters.");
       return;
     }
 
@@ -184,6 +186,8 @@ export function AccountClient() {
         confirmPassword: otpConfirmPassword
       });
       setPasswordMessage(response.data.message || "Password updated successfully.");
+      await logout();
+      router.replace("/auth");
       setOtpCode("");
       setOtpPassword("");
       setOtpConfirmPassword("");
@@ -207,7 +211,7 @@ export function AccountClient() {
   if (!user) {
     return (
       <section className="mx-auto max-w-2xl rounded-lg border border-[var(--line)] bg-white p-8 text-center">
-        <h1 className="text-3xl font-semibold">Login to view your profile.</h1>
+        <h1 className="editorial-heading text-3xl font-semibold">Login to view your profile.</h1>
         <p className="mt-3 text-[var(--muted)]">Your orders and reviews are linked to your email.</p>
         <Button className="mt-6" href="/auth">
           Login
@@ -243,7 +247,7 @@ export function AccountClient() {
     <section className="mx-auto max-w-6xl space-y-6">
       <div className="rounded-2xl border border-[var(--line)] bg-gradient-to-r from-white to-[#fbfdf9] p-6 md:p-8">
         <p className="text-sm font-semibold uppercase text-[var(--coral)]">My Account</p>
-        <h1 className="mt-3 text-3xl font-semibold">Welcome, {user.name?.trim() || "Auraville Customer"}</h1>
+        <h1 className="editorial-heading mt-3 text-3xl font-semibold">Welcome, {user.name?.trim() || "Auraville Customer"}</h1>
         <p className="mt-2 text-sm text-[var(--muted)]">
           Manage orders, saved addresses, password security, and support from one place.
         </p>

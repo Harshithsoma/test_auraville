@@ -1,7 +1,9 @@
 import type { RequestHandler } from "express";
-import type { AnyZodObject } from "zod";
+import type { ZodType } from "zod";
 
-export function validateRequest(schema: AnyZodObject): RequestHandler {
+type RequestFields = { body: unknown; query: Record<string, unknown>; params: Record<string, unknown> };
+
+export function validateRequest(schema: ZodType<RequestFields>): RequestHandler {
   return (req, _res, next) => {
     const result = schema.safeParse({
       body: req.body,
@@ -15,8 +17,8 @@ export function validateRequest(schema: AnyZodObject): RequestHandler {
     }
 
     req.body = result.data.body;
-    req.query = result.data.query;
-    req.params = result.data.params;
+    req.query = result.data.query as typeof req.query;
+    req.params = result.data.params as typeof req.params;
     next();
   };
 }

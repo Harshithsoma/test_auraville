@@ -1,17 +1,32 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f7fff8;
-  --foreground: #15231b;
-  --muted: #607065;
-  --line: #d9eadf;
-  --leaf: #347a4f;
-  --leaf-deep: #173d2a;
-  --mint: #e7f7ea;
-  --rose: #ffe1e7;
-  --coral: #c84f43;
-  --gold: #d8aa2f;
+  --background: #f7f5eb;
+  --foreground: #193325;
+  --surface: #fffdf7;
+  --muted: #495b50;
+  --line: #cbd2c5;
+  --control-line: #66786a;
+  --leaf: #256044;
+  --leaf-deep: #174931;
+  --mint: #e8efe2;
+  --rose: #f7e8e4;
+  --coral: #8d3028;
+  --gold: #b98218;
+  --harvest: #e8bd6d;
   --ink-soft: #27382f;
+  --success-ink: #174931;
+  --warning-ink: #48330a;
+  --warning-surface: #f4e5bb;
+  --focus: #185c85;
+  --disabled-ink: #495b50;
+  --disabled-surface: #e8efe2;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --page-width: 1180px;
+  --page-gutter: 16px;
+  --font-ui: system-ui, "Segoe UI", sans-serif;
+  --font-editorial: Georgia, "Times New Roman", serif;
 }
 
 * {
@@ -26,8 +41,7 @@ body {
   min-height: 100vh;
   background: var(--background);
   color: var(--foreground);
-  font-family:
-    "Avenir Next", Avenir, "Nunito Sans", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-ui);
   text-rendering: optimizeLegibility;
 }
 
@@ -35,14 +49,20 @@ h1,
 h2,
 h3,
 .brand-mark {
-  font-family:
-    "Avenir Next", Avenir, "Nunito Sans", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-ui);
   letter-spacing: 0;
 }
 
-a {
-  color: inherit;
-  text-decoration: none;
+.brand-mark,
+.editorial-heading {
+  font-family: var(--font-editorial);
+}
+
+@layer base {
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
 }
 
 button,
@@ -53,12 +73,12 @@ textarea {
 }
 
 ::selection {
-  background: var(--rose);
+  background: var(--harvest);
   color: var(--foreground);
 }
 
 .container-page {
-  width: min(1180px, calc(100% - 32px));
+  width: min(var(--page-width), calc(100% - 2 * var(--page-gutter)));
   margin-inline: auto;
 }
 
@@ -68,7 +88,19 @@ textarea {
 }
 
 .focus-ring:focus-visible {
-  outline-color: var(--coral);
+  outline-color: var(--focus);
+  outline-width: 3px;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.panel-surface {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
 }
 
 .soft-shadow {
@@ -130,6 +162,10 @@ textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   .marquee-track {
     animation: none;
   }

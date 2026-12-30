@@ -202,7 +202,7 @@ export function DoYouKnowSection({
     <section className="container-page py-12 sm:py-16" aria-labelledby="do-you-know-title">
       <div className="mb-6 flex items-end justify-between gap-3 sm:mb-8">
         <div>
-          <h2 id="do-you-know-title" className="text-2xl font-bold sm:text-3xl">
+          <h2 id="do-you-know-title" className="editorial-heading text-2xl sm:text-3xl">
             {title?.trim() || HOMEPAGE_DEFAULT_DO_YOU_KNOW_TITLE}
           </h2>
           <p className="mt-2 text-sm text-[var(--muted)]">

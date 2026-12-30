@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { retrySerializable } from "../../prisma/retry-serializable";
 import { allowedAdminOrderStatuses, fulfillmentStageForStatus, purchaseEvidenceSelect } from "../orders/order-integrity";
 import { prisma } from "../../prisma/prisma.service";
+import { logFailure } from "../../utils/diagnostics";
 import { HttpError } from "../../utils/http-error";
 import { getOrderPaymentMethod } from "../payments/payment-method";
 import { invalidateProductsListCache } from "../products/products.service";
@@ -2294,14 +2295,8 @@ export async function adminPatchOrderStatus(params: {
   }, { isolationLevel: "Serializable" }));
 
   if (newlyDelivered) {
-    void sendDeliveredOrderReviewRequestEmails(next.id).catch((error) => {
-      if (process.env.NODE_ENV !== "test") {
-        // eslint-disable-next-line no-console
-        console.error("Delivered review request email dispatch failed", {
-          orderId: next.id,
-          name: error instanceof Error ? error.name : "UnknownError"
-        });
-      }
+    void sendDeliveredOrderReviewRequestEmails(next.id).catch(() => {
+      if (process.env.NODE_ENV !== "test") logFailure("review_delivery_failed", { status: 502 });
     });
   }
 

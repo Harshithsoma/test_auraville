@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../prisma/prisma.service";
 import { calculateVariantCompareAtUnitPrice } from "../../utils/pricing";
+import { cartLineLimit, cartQuantityLimit } from "../../utils/input-schema";
 import { HttpError } from "../../utils/http-error";
 import type { CartPriceItemInput, CartPriceResponseItem } from "./cart.types";
 
@@ -43,8 +44,13 @@ export async function enrichCartItems(
     throw new HttpError(400, "Cart cannot be empty");
   }
 
+  if (items.length > cartLineLimit) throw new HttpError(400, "Too many cart items", undefined, "CART_LIMIT");
+  const seen = new Set<string>();
   for (const item of items) {
-    if (item.quantity < 1) {
+    const key = JSON.stringify([item.productId, item.variantId]);
+    if (seen.has(key)) throw new HttpError(400, "Duplicate cart item", undefined, "DUPLICATE_CART_ITEM");
+    seen.add(key);
+    if (!Number.isSafeInteger(item.quantity) || item.quantity < 1 || item.quantity > cartQuantityLimit) {
       throw new HttpError(400, "Invalid quantity", {
         productId: item.productId,
         variantId: item.variantId
@@ -81,7 +87,7 @@ export async function enrichCartItems(
 
   const productById = new Map(products.map((product) => [product.id, product]));
   const variantByCompositeKey = new Map(
-    variants.map((variant) => [`${variant.productId}:${variant.frontendVariantId}`, variant])
+    variants.map((variant) => [JSON.stringify([variant.productId, variant.frontendVariantId]), variant])
   );
 
   const enrichedItems: ValidatedCartItem[] = [];
@@ -102,7 +108,7 @@ export async function enrichCartItems(
       });
     }
 
-    const variant = variantByCompositeKey.get(`${item.productId}:${item.variantId}`);
+    const variant = variantByCompositeKey.get(JSON.stringify([item.productId, item.variantId]));
 
     if (!variant) {
       throw new HttpError(404, "Variant not found", {

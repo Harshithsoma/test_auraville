@@ -1,15 +1,25 @@
 import type { CorsOptions } from "cors";
 import { env } from "./env";
 
-function normalizeOrigin(origin: string): string {
-  return origin.trim().replace(/\/+$/, "").toLowerCase();
+function normalizeOrigin(origin: string): string | undefined {
+  try {
+    const url = new URL(origin.trim());
+    if ((url.protocol === "https:" || url.protocol === "http:") &&
+        !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash) return url.origin;
+  } catch {
+    return;
+  }
 }
 
 const configuredOrigins = env.CORS_ORIGINS.split(",")
   .map((origin) => origin.trim())
   .filter((origin) => origin.length > 0);
 
-const allowedOrigins = new Set([env.FRONTEND_URL, ...configuredOrigins].map(normalizeOrigin));
+const allowedOrigins = new Set([env.FRONTEND_URL, ...configuredOrigins].map(normalizeOrigin).filter((origin): origin is string => Boolean(origin)));
+
+export function isAllowedBrowserOrigin(origin: string): boolean {
+  return allowedOrigins.has(origin);
+}
 
 export const corsOptions: CorsOptions = {
   origin: (origin, callback) => {
@@ -18,7 +28,7 @@ export const corsOptions: CorsOptions = {
       return;
     }
 
-    if (allowedOrigins.has(normalizeOrigin(origin))) {
+    if (isAllowedBrowserOrigin(origin)) {
       callback(null, true);
       return;
     }
@@ -29,6 +39,6 @@ export const corsOptions: CorsOptions = {
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
-  exposedHeaders: ["X-CSRF-Token"],
+  exposedHeaders: ["X-CSRF-Token", "X-Request-Id"],
   optionsSuccessStatus: 204
 };

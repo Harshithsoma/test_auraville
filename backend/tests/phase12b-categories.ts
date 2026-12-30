@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { confirmTestDatabase } from "./local-test-database";
 import { PrismaClient } from "@prisma/client";
 
 async function main() {
   assert.equal(process.env.RUN_PHASE12B_DB_TESTS, "1");
+  await confirmTestDatabase(["auraville_phase12b_empty","auraville_phase12b_small"]);
   const url = new URL(process.env.DATABASE_URL ?? "");
-  assert.equal(url.host, "127.0.0.1:55432");
   assert.ok(["/auraville_phase12b_empty", "/auraville_phase12b_small"].includes(url.pathname));
   const prisma = new PrismaClient({ log: [{ emit: "event", level: "query" }] });
   let events = 0;

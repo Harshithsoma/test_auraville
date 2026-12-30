@@ -1,4 +1,6 @@
+import { fixtureAccessToken } from "./fixture-access-token";
 import assert from "node:assert/strict";
+import { confirmTestDatabase } from "./local-test-database";
 import { createHash, createHmac } from "node:crypto";
 import { once } from "node:events";
 import test from "node:test";
@@ -6,9 +8,10 @@ import type { OrderStatus, OrderFulfillmentStage, PaymentStatus, Prisma } from "
 
 test("Phase 13C fulfillment, verified purchase and local stock cache", { timeout: 45_000 }, async t => {
   assert.equal(process.env.RUN_PHASE13C_DB_TESTS, "1");
+  await confirmTestDatabase(["auraville_phase13c_lab"]);
   assert.equal(process.env.NODE_ENV, "test");
   const url = new URL(process.env.DATABASE_URL ?? "");
-  assert.equal(url.host + url.pathname, "127.0.0.1:55432/auraville_phase13c_lab");
+  assert.equal(url.pathname, "/auraville_phase13c_lab");
   assert.equal(process.env.RAZORPAY_API_BASE_URL, "http://127.0.0.1:8091");
   const { PrismaClient } = require("@prisma/client") as typeof import("@prisma/client");
   const db = new PrismaClient();
@@ -99,7 +102,6 @@ test("Phase 13C fulfillment, verified purchase and local stock cache", { timeout
   }) });
 
   const { createApp } = require("../src/app") as typeof import("../src/app");
-  const { signAccessToken } = require("../src/utils/jwt") as typeof import("../src/utils/jwt");
   const server = createApp().listen(0, "127.0.0.1");
   await once(server, "listening");
   const addr = server.address();
@@ -119,7 +121,7 @@ test("Phase 13C fulfillment, verified purchase and local stock cache", { timeout
       method,
       headers: {
         "content-type": "application/json",
-        ...(actor ? { authorization: "Bearer " + signAccessToken({ sub: actor.id, email: actor.email, role: actor.role }) } : {}),
+        ...(actor ? { authorization: "Bearer " + await fixtureAccessToken(db, actor) } : {}),
         ...headers
       },
       body: body && JSON.stringify(body)
@@ -323,7 +325,9 @@ test("Phase 13C fulfillment, verified purchase and local stock cache", { timeout
       assert.equal(await listing(), 0);
       assert.equal(reads, cacheReads);
       assert.deepEqual(await snapshot(f), before);
-      assert.equal(await db.paymentWebhookEvent.count({ where: { razorpayEventId: f.id + "payment.captured" } }), 0);
+      const ledger = await db.paymentWebhookEvent.findUniqueOrThrow({ where: { razorpayEventId: f.id + "payment.captured" } });
+      assert.equal(ledger.processedAt, null);
+      assert.match(JSON.stringify(ledger.payload), /INSUFFICIENT_STOCK/);
       const updated = await call("/admin/products/" + product.id + "/variants/" + variant.frontendVariantId, "PATCH", { stock: 1 });
       assert.equal(updated.status, 200);
       assert.equal(await listing(), 1);

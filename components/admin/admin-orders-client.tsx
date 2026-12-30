@@ -312,7 +312,7 @@ export function AdminOrdersClient() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-sm font-semibold uppercase text-[var(--coral)]">Admin</p>
-            <h1 className="mt-2 text-3xl font-semibold">Orders</h1>
+            <h1 className="mt-1 text-2xl font-semibold">Orders</h1>
             <p className="mt-2 text-sm text-[var(--muted)]">View and manage order lifecycle status.</p>
           </div>
           <Button type="button" variant="secondary" onClick={() => void loadOrders()}>
@@ -413,24 +413,24 @@ export function AdminOrdersClient() {
           </div>
         ) : (
           <>
-            <div className="mt-4 hidden overflow-x-auto rounded-lg border border-[var(--line)] lg:block">
+            <div tabIndex={0} role="region" aria-label="Orders table" className="focus-ring mt-4 hidden overflow-x-auto rounded-lg border border-[var(--line)] lg:block">
               <table className="min-w-full text-sm">
                 <thead className="bg-[var(--mint)] text-left text-xs uppercase tracking-wide text-[var(--muted)]">
                   <tr>
-                    <th className="px-3 py-3">Order</th>
-                    <th className="px-3 py-3">Status</th>
-                    <th className="px-3 py-3">Tracking</th>
-                    <th className="px-3 py-3">Customer</th>
-                    <th className="px-3 py-3">Total</th>
-                    <th className="px-3 py-3">Payment</th>
-                    <th className="px-3 py-3">Created</th>
-                    <th className="px-3 py-3">Action</th>
+                    <th scope="col" className="px-3 py-2">Order</th>
+                    <th scope="col" className="px-3 py-3">Order status</th>
+                    <th scope="col" className="px-3 py-3">Tracking status</th>
+                    <th scope="col" className="px-3 py-3">Customer</th>
+                    <th scope="col" className="px-3 py-3">Total</th>
+                    <th scope="col" className="px-3 py-3">Payment status</th>
+                    <th scope="col" className="px-3 py-3">Created</th>
+                    <th scope="col" className="px-3 py-3">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {orders.map((order) => (
                     <tr className="border-t border-[var(--line)]" key={order.id}>
-                      <td className="px-3 py-3 font-semibold">{order.id}</td>
+                      <td className="max-w-40 break-all px-3 py-2 font-semibold">{order.id}</td>
                       <td className="px-3 py-3">{orderStatusLabels[order.status]}</td>
                       <td className="px-3 py-3">{getAdminOrderDisplay(order).label}</td>
                       <td className="px-3 py-3 text-xs">
@@ -460,7 +460,7 @@ export function AdminOrdersClient() {
             <div className="mt-4 grid gap-3 lg:hidden">
               {orders.map((order) => (
                 <article className="rounded-lg border border-[var(--line)] bg-white p-4" key={order.id}>
-                  <p className="font-semibold">{order.id}</p>
+                  <p className="break-all font-semibold">{order.id}</p>
                   <p className="mt-1 text-xs text-[var(--muted)]">
                     Order: {orderStatusLabels[order.status]} | Tracking: {getAdminOrderDisplay(order).label} | Payment:{" "}
                     {getPaymentStatusLabel(order.payment.status, order.status)} | {formatDate(order.createdAt)}

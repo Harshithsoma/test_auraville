@@ -1,4 +1,5 @@
 import type { RequestHandler } from "express";
+import { normalizeUploadImage } from "./upload-image-validation";
 import { HttpError } from "../../utils/http-error";
 import { deleteImageFromCloudinary, uploadImageToCloudinary } from "./uploads.service";
 import type { DeleteImageValidatedInput } from "./uploads.validation";
@@ -10,7 +11,7 @@ export const uploadImageController: RequestHandler = async (req, res, next) => {
     }
 
     const result = await uploadImageToCloudinary({
-      buffer: req.file.buffer
+      buffer: await normalizeUploadImage(req.file)
     });
 
     res.status(201).json({

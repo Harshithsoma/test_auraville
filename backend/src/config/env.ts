@@ -1,7 +1,7 @@
-import { config } from "dotenv";
 import { z } from "zod";
+import { selectLocalDatabase } from "./database-safety";
 
-config();
+if (process.env.NODE_ENV !== "production") selectLocalDatabase();
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),

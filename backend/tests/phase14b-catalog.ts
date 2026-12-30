@@ -1,13 +1,16 @@
+import { fixtureAccessToken } from "./fixture-access-token";
 import assert from "node:assert/strict";
+import { confirmTestDatabase } from "./local-test-database";
 import test from "node:test";
 import { once } from "node:events";
 import { performance } from "node:perf_hooks";
 
 test("Phase 14B canonical catalog ranges and freshness", { timeout: 30_000 }, async t => {
   assert.equal(process.env.RUN_PHASE14B_DB_TESTS, "1");
+  await confirmTestDatabase(["auraville_phase14b_lab"]);
   assert.equal(process.env.NODE_ENV, "test");
   const target = new URL(process.env.DATABASE_URL ?? "");
-  assert.equal(target.host + target.pathname, "127.0.0.1:55432/auraville_phase14b_lab");
+  assert.equal(target.pathname, "/auraville_phase14b_lab");
   assert.equal(process.env.RAZORPAY_API_BASE_URL, "http://127.0.0.1:8091");
   const { PrismaClient } = require("@prisma/client") as typeof import("@prisma/client");
   const db = new PrismaClient({ log: [{ emit: "event", level: "query" }] });
@@ -17,11 +20,10 @@ test("Phase 14B canonical catalog ranges and freshness", { timeout: 30_000 }, as
   db.$on("query", () => { statements++; });
   Object.assign(globalThis, { prisma: db });
   const { createApp } = require("../src/app") as typeof import("../src/app");
-  const { signAccessToken } = require("../src/utils/jwt") as typeof import("../src/utils/jwt");
   const { invalidateProductsListCache } = require("../src/modules/products/products.service") as typeof import("../src/modules/products/products.service");
   const admin = await db.user.findUniqueOrThrow({ where: { id: "lab-admin" } });
   assert.equal(admin.role, "ADMIN");
-  const authorization = "Bearer " + signAccessToken({ sub: admin.id, email: admin.email, role: admin.role });
+  const authorization = "Bearer " + await fixtureAccessToken(db, admin);
   const server = createApp().listen(0, "127.0.0.1");
   await once(server, "listening");
   const addr = server.address();

@@ -26,36 +26,8 @@ export class OtpDeliveryError extends Error {
   }
 }
 
-function maskEmail(email: string): string {
-  const [localPart, domain] = email.split("@");
-  if (!localPart || !domain) {
-    return "***";
-  }
-
-  const visiblePrefix = localPart.slice(0, 2);
-  const maskedRemainder = "*".repeat(Math.max(localPart.length - 2, 1));
-  return `${visiblePrefix}${maskedRemainder}@${domain}`;
-}
-
-function maskPhone(phoneE164: string): string {
-  if (phoneE164.length <= 4) {
-    return "***";
-  }
-
-  const lastFour = phoneE164.slice(-4);
-  return `***${lastFour}`;
-}
-
-function logDevOtp(params: { channel: "email" | "sms"; destination: string; purpose: string; otp: string }): void {
-  if (env.NODE_ENV === "production") {
-    return;
-  }
-
-  const maskedDestination =
-    params.channel === "email" ? maskEmail(params.destination) : maskPhone(params.destination);
-
-  // eslint-disable-next-line no-console
-  console.log(`[OTP:${params.channel}] ${params.purpose} => ${maskedDestination} code=REDACTED`);
+function logDevOtp(channel: "email" | "sms", purpose: OtpDeliveryBaseParams["purpose"]): void {
+  if (env.NODE_ENV !== "production") console.log("otp_delivery_simulated", { channel, purpose });
 }
 
 function getOtpExpiryMinutes(): number {
@@ -130,7 +102,8 @@ async function sendEmailViaBrevo(params: SendEmailOtpParams): Promise<void> {
         textContent: content.textContent,
         htmlContent: content.htmlContent
       }),
-      signal: abortController.signal
+      signal: abortController.signal,
+      redirect: "error"
     });
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
@@ -142,7 +115,7 @@ async function sendEmailViaBrevo(params: SendEmailOtpParams): Promise<void> {
   }
 
   if (!response.ok) {
-    await response.text();
+    await response.body?.cancel().catch(() => undefined);
     throw new OtpDeliveryError("OTP_SEND_FAILED", "Email OTP delivery failed");
   }
 }
@@ -174,12 +147,7 @@ export function isEmailOtpAvailable(): boolean {
 
 export async function sendEmailOtp(params: SendEmailOtpParams): Promise<void> {
   if (env.OTP_DELIVERY_MODE === "dev_log") {
-    logDevOtp({
-      channel: "email",
-      destination: params.email,
-      purpose: params.purpose,
-      otp: params.otp
-    });
+    logDevOtp("email", params.purpose);
     return;
   }
 
@@ -192,12 +160,7 @@ export async function sendEmailOtp(params: SendEmailOtpParams): Promise<void> {
 
 export async function sendSmsOtp(params: SendSmsOtpParams): Promise<void> {
   if (env.OTP_DELIVERY_MODE === "dev_log") {
-    logDevOtp({
-      channel: "sms",
-      destination: params.phoneE164,
-      purpose: params.purpose,
-      otp: params.otp
-    });
+    logDevOtp("sms", params.purpose);
     return;
   }
 

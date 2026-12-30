@@ -36,7 +36,8 @@ export async function createRazorpayOrder(params: {
         receipt: params.receipt,
         notes: params.notes ?? {}
       }),
-      signal: abortController.signal
+      signal: abortController.signal,
+      redirect: "error"
     });
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
@@ -48,14 +49,8 @@ export async function createRazorpayOrder(params: {
   }
 
   if (!response.ok) {
-    let details: unknown;
-    try {
-      details = await response.json();
-    } catch {
-      details = await response.text();
-    }
-
-    throw new HttpError(502, "Failed to create Razorpay order", details);
+    await response.body?.cancel().catch(() => undefined);
+    throw new HttpError(502, "Failed to create Razorpay order", undefined, "RAZORPAY_ORDER_UNAVAILABLE");
   }
 
   const payload = (await response.json()) as RazorpayOrderResponse;

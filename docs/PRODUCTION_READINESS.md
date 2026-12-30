@@ -18,6 +18,24 @@ Phase 14A locally verifies scoped refresh and account/cart/coupon corrections. T
 
 [Phase 14 consolidated verification and handoff](PHASE_14_AUTH_AND_CONSISTENCY_CONSOLIDATED_REPORT.md) confirms the local regression record only. All-surface product projections and deployed private cache behavior are not qualified. Phase 15A can begin only after explicit approval of its source/config review scope; no release authorization is implied.
 
+Phase 15A source/configuration assessment is complete; it does not verify live deployments or authorize release. Confirm candidate identity, effective hosting and provider controls in 15B, then close blocking risks or document eligible dispositions with Phase 15C–15E/19 evidence. Detailed evidence is kept outside the repository. No production readiness gate was closed by this assessment.
+
+Phase 15B source/configuration and public metadata assessment is partially verified. Deployed revisions, provider settings, environment isolation, and commercial eligibility still require owner evidence. No production release gate closed, and remediation has not begun.
+
+Phase 15C-0 verified local isolation guardrails only. Deployed environment isolation and production migration qualification remain open. No release gate closed.
+
+Phase 15C Batch 1 local results do not establish hosted session compatibility, privileged-access acceptance or release readiness. Existing blockers and owner approval gates remain open.
+
+Phase 15C Batch 2 locally verifies priority dependency updates only. The remaining dependency, supported-runtime, deployed artifact and provider verification gates are open. No production release authorization or gate closure.
+
+Phase 15C Batch 3 confirms isolated payment recovery only. Hosted Test Mode, operational recovery ownership, retention and rollout gates remain open. No production release authorization or gate closure.
+
+Phase 15C Batch 4 verifies scoped input and media protections locally. Hosted ingress, provider isolation, compatibility and release gates remain open. No production release authorization or gate closure.
+
+Phase 15C Batch 5 confirms scoped local browser and sensitive-data controls. Hosted compatibility, security policy and remaining release gates are open. Scoped local Phase 15D passed and was accepted; remaining assessment coverage is tracked in the deferred-work register. [Phase 15E automation](PHASE_15E_SECURITY_AUTOMATION_REPORT.md) passed local validation, including a cache-free Linux ARM64 build and clean secret scans. Backend High advisory failures remain enforced; hosted CI, signed provenance and repository protection are pending separate approval. See the [Phase 15 handoff](PHASE_15_SECURITY_HANDOFF.md).
+
+Security qualification step 1 verifies the local Node 24 and backend validation candidate only. Hosted runtime parity, artifact provenance, and the outstanding security and operational gates remain open. This is not release approval.
+
 ## Candidate gates
 
 | Gate | Status and evidence required |

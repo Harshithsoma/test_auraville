@@ -1,14 +1,10 @@
 import { z } from "zod";
 
-const itemSchema = z.object({
-  productId: z.string().trim().min(1),
-  variantId: z.string().trim().min(1),
-  quantity: z.coerce.number().int().min(1)
-});
+import { boundedArray, cartItemSchema, cartLineLimit } from "../../utils/input-schema";
 
 const customerSchema = z.object({
   name: z.string().trim().min(2).max(120),
-  email: z.string().trim().email().transform((value) => value.toLowerCase()),
+  email: z.string().trim().max(254).email().transform((value) => value.toLowerCase()),
   phone: z.string().trim().regex(/^(?:\+91|91)?[6-9]\d{9}$/, "Enter a valid Indian mobile number")
 });
 
@@ -25,7 +21,7 @@ export const checkoutCreateOrderSchema = z.object({
   params: z.object({}).passthrough(),
   query: z.object({}).passthrough(),
   body: z.object({
-    items: z.array(itemSchema).min(1),
+    items: boundedArray(cartItemSchema, cartLineLimit, 1),
     promoCode: z.string().trim().min(1).max(64).optional(),
     customer: customerSchema,
     shippingAddress: shippingAddressSchema

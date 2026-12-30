@@ -38,20 +38,20 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
   }
 
   return (
-    <div className="container-page py-12 md:py-16">
+    <div className="container-page py-8 md:py-12">
       {initialQuery ? (
         <div className="mb-8 max-w-3xl">
-          <h1 className="text-3xl font-semibold leading-tight sm:text-4xl">
+          <h1 className="editorial-heading break-words text-3xl leading-tight sm:text-4xl">
             Search results for “{initialQuery}”
           </h1>
           <p className="mt-3 text-sm text-[var(--muted)]">
-            {initialProducts.length} {initialProducts.length === 1 ? "product" : "products"} found
+            {initialError ? "Search results are temporarily unavailable." : `${initialProducts.length} ${initialProducts.length === 1 ? "product" : "products"} found`}
           </p>
         </div>
       ) : (
         <div className="mb-10 max-w-2xl">
           <p className="text-sm font-semibold uppercase text-[var(--coral)]">Search</p>
-          <h1 className="mt-4 text-4xl font-semibold leading-tight sm:text-5xl">
+          <h1 className="editorial-heading mt-2 text-4xl leading-tight sm:text-5xl">
             Find products and upcoming launches.
           </h1>
         </div>

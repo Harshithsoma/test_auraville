@@ -1,14 +1,15 @@
+import { fixtureAccessToken } from "./fixture-access-token";
 import assert from "node:assert/strict";
+import { confirmTestDatabase } from "./local-test-database";
 import { createServer } from "node:http";
 
 async function main() {
   assert.equal(process.env.RUN_PHASE12B_DB_TESTS, "1");
+  await confirmTestDatabase(["auraville_phase12b_lab","auraville_phase12b_empty"]);
   const url = new URL(process.env.DATABASE_URL ?? "");
-  assert.equal(url.host, "127.0.0.1:55432");
   assert.ok(["/auraville_phase12b_lab", "/auraville_phase12b_empty"].includes(url.pathname));
   const { prisma } = await import("../src/prisma/prisma.service");
   const { createApp } = await import("../src/app");
-  const { signAccessToken } = await import("../src/utils/jwt");
   const { adminGetDashboardMetrics, adminListOrders, adminListProducts } = await import("../src/modules/admin/admin.service");
   const from = new Date("2025-01-01T00:00:00.000Z");
   const to = new Date("2025-01-01T00:03:19.999Z");
@@ -94,11 +95,11 @@ async function main() {
     const address = server.address();
     assert.ok(address && typeof address === "object");
     const base = "http://127.0.0.1:" + address.port;
-    const bearer = (sub: string, role: "ADMIN" | "USER") => ({
-      Authorization: "Bearer " + signAccessToken({sub, role, email: "fixture@example.invalid"})
+    const bearer = async (sub: string, role: "ADMIN" | "USER") => ({
+      Authorization: "Bearer " + await fixtureAccessToken(prisma, {id: sub, role})
     });
-    const admin = bearer("lab-admin", "ADMIN");
-    const user = bearer("lab-customer", "USER");
+    const admin = await bearer("lab-admin", "ADMIN");
+    const user = await bearer("lab-customer", "USER");
     const route = base + "/admin/dashboard/metrics";
     assert.equal((await fetch(route + "?" + qs)).status, 401);
     assert.equal((await fetch(route + "?" + qs, {headers: user})).status, 403);

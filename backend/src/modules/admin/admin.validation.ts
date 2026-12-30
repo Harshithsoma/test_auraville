@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { boundedArray, boundedInteger } from "../../utils/input-schema";
+import contentUrls from "../../utils/content-urls.cjs";
+const { isContentImageUrl, isContentLinkUrl } = contentUrls;
 
 const slugSchema = z
   .string()
@@ -41,78 +44,52 @@ const orderFulfillmentStageSchema = z.enum([
   "delivered"
 ]);
 
-const metadataObjectSchema = z
-  .custom<Record<string, unknown>>(
-    (value) => typeof value === "object" && value !== null && !Array.isArray(value),
-    { message: "metadata must be a JSON object" }
-  );
+const homepageImageUrlSchema = z.string().trim().max(2048).refine(isContentImageUrl, {
+  message: "Use a local image or an approved HTTPS image provider"
+});
+const homepageLinkUrlSchema = z.string().trim().max(2048).refine(isContentLinkUrl, {
+  message: "Use a local path or a valid HTTPS link"
+});
 
-function isAllowedHomepageImageUrl(value: string): boolean {
-  const normalized = value.trim().replace(/^['"]|['"]$/g, "");
-  if (!normalized) {
-    return false;
-  }
-
-  if (normalized.startsWith("/")) {
-    return /\.(jpg|jpeg|png|webp|avif|gif|svg)$/i.test(normalized);
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(normalized);
-  } catch {
-    return false;
-  }
-
-  if (parsed.protocol.toLowerCase() !== "https:") {
-    return false;
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  const blockedHosts = new Set(["example.com", "www.example.com", "localhost", "127.0.0.1"]);
-  if (blockedHosts.has(host)) {
-    return false;
-  }
-
-  if (host === "res.cloudinary.com" && parsed.pathname.includes("/image/upload/")) {
-    return true;
-  }
-
-  if (host === "images.unsplash.com" || host === "source.unsplash.com") {
-    return true;
-  }
-
-  return /\.(jpg|jpeg|png|webp|avif|gif|svg)$/i.test(parsed.pathname);
-}
-
-const homepageImageUrlSchema = z
-  .string()
-  .trim()
-  .max(2048)
-  .refine((value) => isAllowedHomepageImageUrl(value), {
-    message: "imageUrl must be a local image path or supported HTTPS image URL"
-  });
-
-const homepageLinkUrlSchema = z
-  .string()
-  .trim()
-  .max(2048)
-  .refine((value) => value.startsWith("/") || z.string().url().safeParse(value).success, {
-    message: "linkUrl must be a valid URL or relative path"
-  });
+const shortText = z.string().trim().max(500);
+const nullableText = shortText.nullish();
+const optionalImage = homepageImageUrlSchema.or(z.literal("")).nullish();
+const optionalLink = homepageLinkUrlSchema.or(z.literal("")).nullish();
+const rowFields = { sortOrder: boundedInteger(0, 1000).optional(), isActive: z.boolean().optional() };
+const metadataObjectSchema = z.object({
+  displayMode: z.enum(["custom", "default", "hidden"]).optional(),
+  slides: boundedArray(z.object({
+    ...rowFields, title: nullableText, subtitle: nullableText, imageUrl: optionalImage, linkUrl: optionalLink,
+    buttonText: nullableText, objectPosition: z.string().trim().max(80).nullish()
+  }), 25).optional(),
+  cards: boundedArray(z.object({
+    ...rowFields, title: nullableText, body: z.string().trim().max(10000).nullish(),
+    imageUrl: optionalImage, linkUrl: optionalLink, buttonText: nullableText, postedAt: nullableText
+  }), 40).optional(),
+  labels: boundedArray(z.union([shortText, z.object({
+    ...rowFields, label: shortText.optional(), text: shortText.optional()
+  })]), 30).optional(),
+  items: boundedArray(z.union([shortText, z.object({
+    ...rowFields, text: shortText.optional(), q: shortText.optional(), a: z.string().trim().max(10000).optional()
+  })]), 50).optional(),
+  featuredCore: z.object({ buttonText: nullableText, eyebrow: nullableText, secondaryText: nullableText }).optional(),
+  buttonText: nullableText,
+  eyebrow: nullableText,
+  secondaryText: nullableText
+}).passthrough();
 
 const productVariantBodySchema = z.object({
   frontendVariantId: z.string().trim().min(1).max(80),
   label: z.string().trim().min(1).max(120),
-  price: z.coerce.number().int().min(0).optional(),
-  compareAtPrice: z.coerce.number().int().min(0).nullable().optional(),
+  price: boundedInteger(0).optional(),
+  compareAtPrice: boundedInteger(0).nullable().optional(),
   discountPercent: z.coerce.number().int().min(0).max(100).optional(),
   unit: z.string().trim().min(1).max(40),
-  stock: z.coerce.number().int().min(0),
+  stock: boundedInteger(0),
   sku: z.string().trim().min(1).max(120).optional(),
   isFeatured: z.boolean().optional(),
   isBestSeller: z.boolean().optional(),
-  sortOrder: z.coerce.number().int().min(0).optional(),
+  sortOrder: boundedInteger(0).optional(),
   isActive: z.boolean().optional()
 });
 
@@ -123,32 +100,32 @@ const productBaseBodySchema = z.object({
   tagline: z.string().trim().min(1).max(255),
   description: z.string().trim().min(1).max(1000),
   longDescription: z.string().trim().min(1).max(10000),
-  price: z.coerce.number().int().min(0).optional(),
-  compareAtPrice: z.coerce.number().int().min(0).nullable().optional(),
+  price: boundedInteger(0).optional(),
+  compareAtPrice: boundedInteger(0).nullable().optional(),
   promoLabel: z.string().trim().min(1).max(120).nullable().optional(),
   currency: z.literal("INR").optional(),
-  image: z.string().trim().min(1).max(2048),
-  gallery: z.array(z.string().trim().min(1).max(2048)).min(1).optional(),
+  image: homepageImageUrlSchema,
+  gallery: boundedArray(homepageImageUrlSchema, 24, 1).optional(),
   categoryId: z.string().trim().min(1),
-  availability: availabilitySchema.default("available"),
+  availability: availabilitySchema,
   launchStatus: launchStatusSchema.optional(),
   releaseNote: z.string().trim().min(1).max(255).nullable().optional(),
   isFeatured: z.boolean().optional(),
   isBestSeller: z.boolean().optional(),
   isNew: z.boolean().optional(),
   badgeLabel: z.string().trim().min(1).max(120).nullable().optional(),
-  popularity: z.coerce.number().int().min(0).optional(),
-  ingredients: z.array(z.string().trim().min(1).max(255)).optional(),
-  benefits: z.array(z.string().trim().min(1).max(255)).optional(),
+  popularity: boundedInteger(0).optional(),
+  ingredients: boundedArray(z.string().trim().min(1).max(255), 60).optional(),
+  benefits: boundedArray(z.string().trim().min(1).max(255), 60).optional(),
   isActive: z.boolean().optional(),
-  variants: z.array(productVariantBodySchema).optional()
+  variants: boundedArray(productVariantBodySchema, 50).optional()
 });
 
 export const adminListProductsSchema = z.object({
   body: z.object({}).passthrough(),
   params: z.object({}).passthrough(),
   query: z.object({
-    page: z.coerce.number().int().min(1).default(1),
+    page: boundedInteger(1, 10_000).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(20),
     search: z.string().trim().min(1).optional(),
     category: z.string().trim().min(1).optional(),
@@ -172,7 +149,7 @@ export const adminGetProductByIdSchema = z.object({
 export const adminCreateProductSchema = z.object({
   params: z.object({}).passthrough(),
   query: z.object({}).passthrough(),
-  body: productBaseBodySchema
+  body: productBaseBodySchema.extend({ availability: availabilitySchema.default("available") })
 });
 
 const adminPatchProductBodySchema = productBaseBodySchema
@@ -294,13 +271,13 @@ const couponBodyObjectSchema = z.object({
   code: z.string().trim().min(1).max(64),
   description: z.string().trim().max(220).nullable().optional(),
   type: z.enum(["PERCENT", "FLAT"]),
-  discountValue: z.coerce.number().int().positive(),
-  minOrderValue: z.coerce.number().int().min(0).nullable().optional(),
-  maxDiscount: z.coerce.number().int().min(0).nullable().optional(),
+  discountValue: boundedInteger(1),
+  minOrderValue: boundedInteger(0).nullable().optional(),
+  maxDiscount: boundedInteger(0).nullable().optional(),
   startsAt: z.coerce.date().nullable().optional(),
   expiresAt: z.coerce.date().nullable().optional(),
-  usageLimit: z.coerce.number().int().min(1).nullable().optional(),
-  usageLimitPerUser: z.coerce.number().int().min(1).nullable().optional(),
+  usageLimit: boundedInteger(1).nullable().optional(),
+  usageLimitPerUser: boundedInteger(1).nullable().optional(),
   isActive: z.boolean().optional()
 });
 
@@ -334,7 +311,7 @@ export const adminListCouponsSchema = z.object({
   body: z.object({}).passthrough(),
   params: z.object({}).passthrough(),
   query: z.object({
-    page: z.coerce.number().int().min(1).default(1),
+    page: boundedInteger(1, 10_000).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(20),
     search: z.string().trim().min(1).optional(),
     isActive: booleanFromQuery.optional()
@@ -410,7 +387,7 @@ export const adminListReviewsSchema = z.object({
   body: z.object({}).passthrough(),
   params: z.object({}).passthrough(),
   query: z.object({
-    page: z.coerce.number().int().min(1).default(1),
+    page: boundedInteger(1, 10_000).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(20),
     isApproved: booleanFromQuery.optional(),
     productId: z.string().trim().min(1).optional()
@@ -450,7 +427,7 @@ export const adminListOrdersSchema = z.object({
   params: z.object({}).passthrough(),
   query: z
     .object({
-      page: z.coerce.number().int().min(1).default(1),
+      page: boundedInteger(1, 10_000).default(1),
       limit: z.coerce.number().int().min(1).max(100).default(20),
       status: orderStatusSchema.optional(),
       email: z.string().trim().min(1).optional(),
@@ -516,7 +493,7 @@ export const adminPatchHomepageSchema = z.object({
       linkUrl: homepageLinkUrlSchema.optional(),
       metadata: metadataObjectSchema.optional(),
       isActive: z.boolean().optional(),
-      position: z.coerce.number().int().min(0).optional()
+      position: boundedInteger(0).optional()
     })
     .refine((value) => Object.keys(value).length > 0, {
       message: "At least one field is required"

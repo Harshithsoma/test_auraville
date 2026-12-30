@@ -39,17 +39,17 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   const loadError = error ?? (products.status === "rejected" ? "Unable to load products right now." : undefined);
 
   return (
-    <div className="container-page py-12 md:py-16">
+    <div className="container-page py-8 md:py-12">
       <div className="max-w-3xl">
         <p className="text-sm font-semibold uppercase text-[var(--coral)]">Shop Auraville</p>
-        <h1 className="mt-4 text-4xl font-semibold leading-tight sm:text-5xl">
+        <h1 className="editorial-heading mt-2 text-4xl leading-tight sm:text-5xl">
           Shop the palmyra sprout range.
         </h1>
         <p className="mt-5 text-base leading-7 text-[var(--muted)]">
-          The energy bar is ready to buy now. The rest of the shelf is marked clearly as coming soon.
+          Explore the range, then choose a pack that suits you.
         </p>
       </div>
-      <div className="mt-10">
+      <div className="mt-6">
         <ProductGridClient
           key={JSON.stringify(params)}
           filters={filters}

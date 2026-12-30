@@ -27,7 +27,7 @@ export async function FeaturedProducts({ products }: { products: ReturnType<type
 
   return (
     <section className="container-page py-8 sm:py-12" aria-labelledby="featured-products">
-      <h2 id="featured-products" className="mb-5 text-center text-2xl font-bold sm:mb-7 sm:text-3xl">
+      <h2 id="featured-products" className="editorial-heading mb-5 text-3xl sm:mb-7 sm:text-4xl">
         Our Products
       </h2>
       <ProductShelfCarousel products={featuredProducts} variantContext="featured" />

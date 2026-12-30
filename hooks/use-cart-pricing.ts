@@ -97,6 +97,7 @@ export function useCartPricing() {
 
   return {
     summary,
+    hasQuote: Boolean(scopedPricing),
     enrichedItems,
     pricing,
     pricingError,

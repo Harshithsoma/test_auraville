@@ -133,11 +133,11 @@ export function ProductRatingDialog({ userId, orderId, items, onClose }: {
   return (
     <dialog
       aria-labelledby={titleId}
-      className="fixed inset-x-0 bottom-0 m-0 max-h-[88dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border border-[var(--line)] bg-[var(--mint)] p-0 text-[var(--foreground)] shadow-xl backdrop:bg-black/45 sm:inset-0 sm:m-auto sm:max-w-lg sm:rounded-2xl"
+      className="fixed inset-x-0 bottom-0 m-0 max-h-[88dvh] w-full max-w-none overflow-y-auto scroll-pt-24 overscroll-contain rounded-t-[var(--radius-panel)] border border-[var(--line)] bg-[var(--surface)] p-0 text-[var(--foreground)] shadow-xl backdrop:bg-black/45 sm:inset-0 sm:m-auto sm:max-w-lg sm:rounded-[var(--radius-panel)]"
       ref={dialog}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
     >
-      <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-[var(--line)] bg-[var(--mint)] p-4">
+      <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-[var(--line)] bg-[var(--surface)] p-4">
         <div>
           <h2 className="text-lg font-semibold" id={titleId}>{items.length === 1 ? "Rate product" : "Rate purchased products"}</h2>
           <p className="text-xs text-[var(--muted)]">Order {orderId}</p>

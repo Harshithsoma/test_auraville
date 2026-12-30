@@ -2,10 +2,13 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
-import { corsOptions } from "./config/cors";
+import { corsOptions, isAllowedBrowserOrigin } from "./config/cors";
 import { env } from "./config/env";
+import { privateResponse } from "./middleware/private-response.middleware";
 import { errorMiddleware } from "./middleware/error.middleware";
 import { notFoundMiddleware } from "./middleware/not-found.middleware";
+import { requestCorrelation } from "./utils/diagnostics";
+import { HttpError } from "./utils/http-error";
 import { globalRateLimiter } from "./middleware/rate-limit.middleware";
 import { accountRouter } from "./modules/account/account.routes";
 import { cartRouter } from "./modules/cart/cart.routes";
@@ -30,11 +33,14 @@ function resolveTrustProxy(value: string): boolean | number | string {
   return value;
 }
 
-export function createApp() {
+export function createApp(options: { isDraining?: () => boolean } = {}) {
   const app = express();
 
   app.disable("x-powered-by");
-  app.set("trust proxy", resolveTrustProxy(env.TRUST_PROXY));
+  app.set("trust proxy", env.NODE_ENV === "production" ? resolveTrustProxy(env.TRUST_PROXY) : false);
+  app.set("query parser", "simple");
+  app.use(privateResponse);
+  app.use(requestCorrelation);
   app.use(
     helmet({
       contentSecurityPolicy: {
@@ -55,24 +61,40 @@ export function createApp() {
         env.NODE_ENV === "production"
           ? {
               maxAge: 31536000,
-              includeSubDomains: true,
-              preload: true
+              includeSubDomains: false
             }
           : false,
       frameguard: {
         action: "deny"
       },
       noSniff: true,
+      crossOriginOpenerPolicy: false,
       referrerPolicy: {
         policy: "no-referrer"
       }
     })
   );
+  app.use((req, _res, next) => {
+    if (req.originalUrl.length > 8192) return next(new HttpError(414, "Request URL is too long", undefined, "URL_TOO_LONG"));
+    next();
+  });
+  app.use((req, _res, next) => {
+    const origin = req.get("Origin");
+    if (origin && !isAllowedBrowserOrigin(origin)) {
+      return next(new HttpError(403, "Request origin is not allowed", undefined, "ORIGIN_FORBIDDEN"));
+    }
+    next();
+  });
   app.use(cors(corsOptions));
+  app.use((req, res, next) => {
+    if (!options.isDraining?.() || req.path === "/health") return next();
+    res.set("Cache-Control", "no-store");
+    res.status(503).json({ error: { code: "NOT_READY", message: "Service is not ready" } });
+  });
   app.use(globalRateLimiter);
   app.use("/payments/webhook/razorpay", express.raw({ type: "application/json", limit: "1mb" }));
   app.use(express.json({ limit: "1mb" }));
-  app.use(express.urlencoded({ extended: false }));
+  app.use(express.urlencoded({ extended: false, limit: "64kb", parameterLimit: 64 }));
   app.use(cookieParser());
 
   app.use(healthRouter);

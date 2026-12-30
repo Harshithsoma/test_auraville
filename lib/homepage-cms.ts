@@ -1,3 +1,4 @@
+import contentUrls from "@/backend/src/utils/content-urls.cts";
 import { commerceApi } from "@/services/api";
 import type {
   HomepageAnnouncementItem,
@@ -6,6 +7,8 @@ import type {
   HomepageFaqItem,
   HomepageHeroSlide
 } from "@/lib/homepage-defaults";
+
+const { isContentImageUrl, isContentLinkUrl } = contentUrls;
 
 export type HomepageSection = {
   key: string;
@@ -28,7 +31,10 @@ type HomepageSectionsResponse = {
 export async function fetchHomepageSections(): Promise<HomepageSection[]> {
   try {
     const response = await commerceApi.homepage.list<HomepageSectionsResponse>();
-    return response.data;
+    return response.data.map(section => ({ ...section,
+      imageUrl: section.imageUrl && isContentImageUrl(section.imageUrl) ? section.imageUrl : null,
+      linkUrl: section.linkUrl && isContentLinkUrl(section.linkUrl) ? section.linkUrl : null
+    }));
   } catch {
     return [];
   }
@@ -69,6 +75,11 @@ function toTrimmedString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function safeContentValue(value: unknown, allowed: (value: string) => boolean): string | undefined {
+  const candidate = toTrimmedString(value);
+  return candidate && allowed(candidate) ? candidate : undefined;
+}
+
 function toBoolean(value: unknown, fallback = true): boolean {
   if (typeof value === "boolean") return value;
   return fallback;
@@ -92,12 +103,12 @@ export function parseHeroSlides(section?: HomepageSection): HomepageHeroSlide[] 
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const record = item as Record<string, unknown>;
     const imageUrl = toTrimmedString(record.imageUrl) || "";
-    if (!imageUrl.trim()) continue;
+    if (!isContentImageUrl(imageUrl)) continue;
     items.push({
       title: toTrimmedString(record.title),
       subtitle: toTrimmedString(record.subtitle),
       imageUrl,
-      linkUrl: toTrimmedString(record.linkUrl),
+      linkUrl: safeContentValue(record.linkUrl, isContentLinkUrl),
       buttonText: toTrimmedString(record.buttonText),
       objectPosition: toTrimmedString(record.objectPosition),
       sortOrder: toNumber(record.sortOrder),
@@ -145,8 +156,8 @@ export function parseDoYouKnowCards(section?: HomepageSection): HomepageDoYouKno
     cards.push({
       title,
       body,
-      imageUrl: toTrimmedString(record.imageUrl),
-      linkUrl: toTrimmedString(record.linkUrl),
+      imageUrl: safeContentValue(record.imageUrl, isContentImageUrl),
+      linkUrl: safeContentValue(record.linkUrl, isContentLinkUrl),
       buttonText: toTrimmedString(record.buttonText),
       postedAt: toTrimmedString(record.postedAt),
       sortOrder: toNumber(record.sortOrder),

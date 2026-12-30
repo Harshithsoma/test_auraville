@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { receiptFor } from "@/lib/checkout-receipt";
 import { useSearchParams } from "next/navigation";
 import { ApiError, commerceApi } from "@/services/api";
 import { useAuthStore } from "@/stores/auth-store";
@@ -12,12 +13,6 @@ import {
   type CustomerOrderPricing,
   type CustomerShippingAddress
 } from "@/components/orders/order-receipt-details";
-
-type LastOrderReference = {
-  id: string;
-  total?: number;
-  cartRefreshWarning?: string;
-};
 
 type OrderDetailResponse = {
   data: {
@@ -41,37 +36,27 @@ type OrderDetailResponse = {
   };
 };
 
-function readLastOrderReference(): LastOrderReference | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-
-  const rawOrder = sessionStorage.getItem("auraville-last-order-reference");
-  if (!rawOrder) {
-    return null;
-  }
-
-  try {
-    return JSON.parse(rawOrder) as LastOrderReference;
-  } catch {
-    return null;
-  }
-}
-
 export function OrderSuccessClient() {
   const searchParams = useSearchParams();
   const orderId = searchParams.get("order");
-  const user = useAuthStore((state) => state.user);
+  const ownerId = useAuthStore((state) => state.user?.id ?? null);
+  return <ReceiptContent key={JSON.stringify([ownerId, orderId])} orderId={orderId} ownerId={ownerId} />;
+}
+
+function ReceiptContent({ orderId, ownerId }: { orderId: string | null; ownerId: string | null }) {
 
   const [orderDetail, setOrderDetail] = useState<OrderDetailResponse["data"] | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  const fallbackReference = useMemo(() => readLastOrderReference(), []);
+  useEffect(() => {
+    try { sessionStorage.removeItem("auraville-last-order-reference"); } catch { /* Storage may be unavailable. */ }
+  }, []);
+  const fallbackReference = receiptFor(orderId, ownerId);
   const referenceId = orderId ?? fallbackReference?.id ?? "AUR-PENDING";
 
   useEffect(() => {
-    if (!user || !orderId) {
+    if (!ownerId || !orderId) {
       return;
     }
     const currentOrderId = orderId;
@@ -106,14 +91,17 @@ export function OrderSuccessClient() {
     return () => {
       isCancelled = true;
     };
-  }, [orderId, user]);
+  }, [orderId, ownerId]);
+
+  const hasConfirmation = Boolean(fallbackReference || orderDetail?.payment?.status === "paid");
 
   return (
     <section className="mx-auto max-w-3xl rounded-lg border border-[var(--line)] bg-white p-6 text-center md:p-10">
-      <p className="text-sm font-semibold uppercase text-[var(--coral)]">Order confirmed</p>
-      <h1 className="mt-4 text-4xl font-semibold leading-tight">Your Auraville order is in.</h1>
+      <p className="text-sm font-semibold uppercase text-[var(--coral)]">{hasConfirmation ? "Order confirmed" : "Order reference"}</p>
+      <h1 className="mt-4 text-4xl font-semibold leading-tight">{hasConfirmation ? "Your Auraville order is in." : "Check your Auraville order."}</h1>
       <p className="mt-4 text-base leading-7 text-[var(--muted)]">
-        Payment verification is complete. We will send dispatch updates to your email.
+        {hasConfirmation ? "Payment verification is complete. We will send dispatch updates to your email." :
+          "Sign in to check your order status, or contact support with the order reference."}
       </p>
       {fallbackReference?.cartRefreshWarning ? (
         <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">

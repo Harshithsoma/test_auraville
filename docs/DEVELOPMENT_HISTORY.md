@@ -37,6 +37,16 @@ Recovered on 2026-12-27 from Git, current source, migration files and QA reports
 | Phase 14B | Safe structured-data rendering, canonical server-side Shop ranges, stable paging, no stale Search fallback, and repeat local catalog/session/payment checks. Cross-instance stale window measured and remains bounded by local TTL. [Phase 14B evidence](PHASE_14B_CATALOG_INTEGRITY.md). No deployment. |
 | Phase 14 completion verification | Consolidated the saved 14A/14B evidence and retained open projection, cache, hosted session/payment and release gates. [Phase 14 consolidated verification and handoff](PHASE_14_AUTH_AND_CONSISTENCY_CONSOLIDATED_REPORT.md). Documentation only; 15A awaits explicit approval. |
 
+| Phase 15A | Scoped source/security assessment on `fffb711`, which the owner reported pushing to GitHub. Deployment not independently confirmed. Private evidence, prioritized follow-up and separate approval gate for 15B. No remediation or release action. |
+| Phase 15B | Partially verified infrastructure assessment: local configuration, official provider guidance and bounded public metadata reviewed. Private evidence and owner checklist recorded; deployed revisions and settings not verified. No remediation or release action. |
+| Phase 15C-0 | Verified fail-closed local database selection and isolated PostgreSQL bootstrap. Production rollout and main remediation batches not started. |
+| Phase 15C Batch 1 | Targeted identity and authentication safeguards verified locally; privileged follow-up and hosted validation remain open. No release or later batch authorized. |
+| Phase 15C Batch 2 | Priority dependency patches and clean installs verified locally. Additional compatibility and hosted verification remain open; no release or subsequent batch authorized. |
+| Phase 15C Batch 3 | Payment recovery and representative checkout/fulfillment flows verified in isolation. Hosted and operational acceptance remain open. No release or subsequent batch authorized. |
+| Phase 15C Batch 4 | Scoped API, media and review safeguards verified locally; the legacy regression fixture was restored in isolation. Hosted and dependency gates remain open. No release or subsequent batch authorized. |
+| Phase 15C Batch 5 | Scoped browser, private-cache and data controls verified locally. Hosted acceptance and wider security readiness remain open. No subsequent phase or release authorized. |
+| Security qualification step 1 | Node 24 and patched backend validation qualified locally in isolated scope. No schema, deployed runtime, or production changes. Further remediation and artifact promotion require separate approval. |
+
 ## Migration sequence
 
 The chain has 18 SQL files. In order: init, auth phase 1, addresses, security/indexes, three verified-review entries (first two empty), product notify requests, variant merchandising, coupon display, fulfillment stage, launch architecture, launch backfill, out for delivery, account cart, merge idempotency, verified product ratings, and product notification lookup index. The two September files are additive to the pre-September history. The ratings migration deliberately replaces the unique order-item review index, retains legacy rows, and chooses one current rating using update time, creation time and ID.

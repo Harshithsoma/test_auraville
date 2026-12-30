@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { confirmTestDatabase } from "./local-test-database";
 
 async function main() {
   assert.equal(process.env.RUN_PHASE12B2_DB_TESTS, "1");
+  await confirmTestDatabase(["auraville_phase12b2_lab"]);
   const target = new URL(process.env.DATABASE_URL ?? "");
-  assert.equal(target.host, "127.0.0.1:55432");
   assert.equal(target.pathname, "/auraville_phase12b2_lab");
   const { prisma } = require("../src/prisma/prisma.service") as typeof import("../src/prisma/prisma.service");
   const { adminPatchCategory, adminPatchProduct } = require("../src/modules/admin/admin.service") as typeof import("../src/modules/admin/admin.service");

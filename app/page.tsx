@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import type { Metadata } from "next";
 import nextDynamic from "next/dynamic";
 import { AnnouncementBar } from "@/components/sections/announcement-bar";
@@ -123,7 +124,15 @@ export default async function HomePage() {
 
   return (
     <>
-      <h1 className="sr-only">Auraville healthy snacks made with Palmyra Sprouts</h1>
+      <section className="border-b border-[var(--line)] bg-[var(--surface)]">
+        <div className="container-page flex flex-col items-start justify-between gap-4 py-6 sm:flex-row sm:items-end sm:py-9">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-[var(--leaf-deep)]">The Auraville pantry</p>
+            <h1 className="editorial-heading mt-2 max-w-3xl text-3xl leading-tight sm:text-5xl">Snacks made with Palmyra sprouts</h1>
+          </div>
+          <Button href="/products" className="shrink-0">Shop the range</Button>
+        </div>
+      </section>
       {visibleFaqItems.length > 0 ? (
         <JsonLd id="homepage-faq-json-ld" data={buildFaqPageJsonLd(visibleFaqItems)} />
       ) : null}

@@ -4,7 +4,7 @@ export const deleteImageSchema = z.object({
   params: z.object({}).passthrough(),
   query: z.object({}).passthrough(),
   body: z.object({
-    publicId: z.string().trim().min(1)
+    publicId: z.string().trim().min(1).max(255)
   })
 });
 

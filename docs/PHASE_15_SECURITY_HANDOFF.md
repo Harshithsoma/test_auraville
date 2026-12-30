@@ -1,0 +1,19 @@
+# Phase 15 security handoff
+
+**Scoped local work complete for handoff. Overall security acceptance and production release remain blocked.** [Roadmap](DEVELOPMENT_ROADMAP.md) and [deferred work](DEFERRED_WORK_REGISTER.md) govern returns. Detailed evidence and finding-level reconciliation are owner-only.
+
+| Phase | Accepted evidence | Pending |
+| --- | --- | --- |
+| 15A | Source/configuration threat and security assessment; canonical finding register. | Exact candidate/host validation and remediation tracked finding by finding. |
+| 15B | Infrastructure inventory, public metadata review and owner verification checklist. | Redacted owner-approved configuration, provider/credential isolation, exact build identity and operational evidence. |
+| 15C | Disposable DB safeguards, five scoped remediation batches, dependency qualification and guarded outage/recovery evidence. | Admin MFA, recovery and durable actor audit on owner reopening; supported Prisma remediation; staged/browser, ingress, monitoring, media and financial checks. No Prisma promotion or advisory acceptance. |
+| 15D | Accepted bounded local assessment on separately approved immutable artifacts: 46 application requests and four health probes. | Positive administrator upload was not run. Broader browser, rate-limit and hosted coverage and the independent assessment decision remain open. Do not reuse the old approval window or assume new source shares the approved fingerprint. |
+| 15E | Local automation, prior 98 passing offline checks, focused fixture rerun, clean secret scans and proven negative scanner control. Fresh Linux ARM64 frontend and backend build evidence. | Backend High audit deliberately fails; hosted runner and workflow, verified required checks, alert routing, retention and signed provenance need separate approval. |
+
+**Counts:** All 18 canonical findings remain open: 8 locally verified with remaining acceptance, 8 partial, 2 primarily owner-dependent, 0 closed. Severity: 0 Critical, 6 High, 10 Medium, 1 Low and 1 Informational. The master register has 44 open rows: 29 blocking their named gates (28 current-release rows, 1 Prisma 8 promotion-only) and 15 non-blocking follow-ups. These are not unique vulnerability counts. Each row has a return, acceptance criteria and gate disposition. The Phase 15E fixture correction updates evidence on an existing row and does not close a release gate.
+
+**Release returns:** 15C for administrator MFA/recovery/audit and supported retained Prisma dependency remediation; 15B/19B/20A for hosted isolation, credential and migration/restore authority; 15D for approved positive media retest and independent review; 19C/19D for hosted build, optimizer, browser and rate-limit acceptance; 19A/19E/20A for supervision, synthetic payment reconciliation and cutover; 15E/20A for hosted CI controls and provenance. Other phase-specific requirements remain in the register. The cache-free ARM64 Linux build supersedes the local fresh-build gap only, not the managed macOS restriction or hosted build verification.
+
+**Approvals before CI activation:** Exact candidate, trusted ephemeral runner and PR restrictions; verified check identities and main-branch rules; private triage ownership, routing and retention; separate signing/attestation permissions and policy. Keep dependency failure and mandatory privileged-access gates intact. Existing isolated assessment runtime, fingerprints and documentation are preserved privately; any future assessment requires fresh preflight and authorization.
+
+**Phase 16A recommendation:** Ready to request separate approval for the scoped, non-production discovery and usability assessment only. Use authorized routes and synthetic data for account/admin journeys, with no provider operations or security-policy changes. Do not start Phase 16A until the owner approves; do not treat it as production clearance.

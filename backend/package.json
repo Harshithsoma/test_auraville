@@ -4,17 +4,19 @@
   "private": true,
   "type": "commonjs",
   "scripts": {
-    "predev": "prisma generate --schema prisma/schema.prisma",
+    "predev": "tsx scripts/generate-prisma.ts",
     "dev": "tsx watch src/server.ts",
-    "prebuild": "prisma generate --schema prisma/schema.prisma",
+    "prebuild": "tsx scripts/generate-prisma.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "prestart": "prisma generate --schema prisma/schema.prisma",
+    "prestart": "tsx scripts/generate-prisma.ts",
     "start": "node dist/server.js",
-    "prisma:generate": "prisma generate --schema prisma/schema.prisma",
+    "prisma:generate": "tsx scripts/generate-prisma.ts",
     "prisma:validate": "prisma validate --schema prisma/schema.prisma",
-    "prisma:migrate:dev": "prisma migrate dev --schema prisma/schema.prisma",
-    "prisma:migrate:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
+    "prisma:migrate:dev": "tsx scripts/database-command.ts migrate:dev",
+    "prisma:migrate:local": "tsx scripts/database-command.ts migrate:deploy",
+    "prisma:migrate:deploy": "tsx scripts/database-command.ts production:deploy",
+    "test:db-safety": "tsx --test tests/database-safety.test.ts",
     "prisma:seed": "tsx prisma/seed.ts",
     "audit:images": "tsx scripts/audit-images.ts"
   },
@@ -30,8 +32,9 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.3",
     "libphonenumber-js": "^1.12.42",
-    "multer": "^2.1.1",
-    "zod": "^3.23.8"
+    "multer": "2.5.0",
+    "sharp": "0.35.6",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.8",
@@ -43,5 +46,15 @@
     "prisma": "^6.19.3",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
+  },
+  "overrides": {
+    "express": {
+      "proxy-addr": "2.0.8",
+      "body-parser": "1.20.9",
+      "qs": "6.16.1"
+    },
+    "body-parser": {
+      "qs": "6.16.1"
+    }
   }
 }

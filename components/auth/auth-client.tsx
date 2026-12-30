@@ -1,5 +1,7 @@
 "use client";
 
+import { isValidRedirect } from "@/lib/internal-redirect";
+
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ApiError, commerceApi } from "@/services/api";
@@ -48,11 +50,6 @@ type SignupPayload = {
   confirmPassword: string;
 };
 
-function isValidRedirect(path: string | null): path is string {
-  if (!path) return false;
-  return path.startsWith("/") && !path.startsWith("//");
-}
-
 function detectIdentifierMode(value: string): IdentifierMode {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -86,7 +83,7 @@ function maskEmail(email: string): string {
 
 function passwordChecks(password: string, confirmPassword: string) {
   return {
-    minLength: password.length >= 5,
+    minLength: password.length >= 15,
     confirmMatch: password.length > 0 && password === confirmPassword,
   };
 }
@@ -248,7 +245,7 @@ export function AuthClient() {
   const canSubmitForgotReset =
     Boolean(forgotContextIdentifier) &&
     /^\d{6}$/.test(forgotOtp) &&
-    forgotNewPassword.length >= 5 &&
+    forgotNewPassword.length >= 15 &&
     forgotNewPassword === forgotConfirmPassword &&
     !isSubmitting;
 
@@ -396,7 +393,7 @@ export function AuthClient() {
       });
       setSignupStep("otp");
       setSignupResendSeconds(RESEND_COOLDOWN_SECONDS);
-      setMessage("We sent a verification code to your email.");
+      setMessage("If eligible, a verification code will be sent.");
     } catch (error) {
       if (error instanceof ApiError && error.code === "ACCOUNT_EXISTS") {
         const details =
@@ -501,7 +498,7 @@ export function AuthClient() {
       setLoginStep("otp");
       setLoginResendSeconds(RESEND_COOLDOWN_SECONDS);
       if (loginIdentifierMode !== "phone") {
-        setMessage("We sent a verification code to your email.");
+        setMessage("If eligible, a verification code will be sent.");
       }
     } catch (error) {
       if (error instanceof ApiError && error.code === "USER_NOT_FOUND") {
@@ -629,7 +626,7 @@ export function AuthClient() {
       });
       setForgotContextIdentifier(loginIdentifierNormalized);
       setForgotStep("reset");
-      setMessage("We sent a password reset code.");
+      setMessage("If eligible, a verification code will be sent.");
     } catch (error) {
       if (error instanceof ApiError && error.code === "USER_NOT_FOUND") {
         setForgotNotFoundIdentifier(loginIdentifierNormalized);
@@ -717,7 +714,7 @@ export function AuthClient() {
         ))}
       </div>
 
-      <h1 className="mt-7 text-3xl font-semibold leading-tight text-[var(--ink-soft)]">
+      <h1 className="editorial-heading mt-7 text-3xl font-semibold leading-tight text-[var(--ink-soft)]">
         {mode === "signup"
           ? "Create your Auraville account"
           : "Welcome back to Auraville"}
@@ -794,7 +791,7 @@ export function AuthClient() {
               <li
                 className={signupChecks.minLength ? "text-[var(--leaf)]" : ""}
               >
-                Minimum 5 characters
+                Minimum 15 characters
               </li>
               <li
                 className={

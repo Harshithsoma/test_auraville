@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { confirmTestDatabase } from "./local-test-database";
 import { createHmac } from "node:crypto";
 import { env } from "../src/config/env";
 import { processRazorpayWebhook, verifyPayment } from "../src/modules/payments/payments.service";
@@ -110,10 +111,8 @@ async function createOrder(params: {
 }
 
 async function main() {
-  const database = new URL(env.DATABASE_URL);
   assert.equal(process.env.RUN_PHASE10B_DB_TESTS, "1", "Explicit test opt-in required");
-  assert(["localhost", "127.0.0.1"].includes(database.hostname));
-  assert.equal(database.pathname, "/auraville_phase10b_test", "Use the dedicated disposable database");
+  await confirmTestDatabase(["auraville_phase10b_test"]);
   await prisma.reviewRequestToken.deleteMany({ where: { user: { email: { startsWith: prefix } } } });
   await prisma.review.deleteMany({ where: { email: { startsWith: prefix } } });
   await prisma.order.deleteMany({ where: { email: { startsWith: prefix } } });
@@ -398,7 +397,7 @@ async function main() {
   await prisma.payment.update({where:{orderId:delivered.id},data:{razorpayOrderId,razorpayPaymentId,razorpaySignature}});
   for (const status of ["packed", "shipped", "out_for_delivery", "delivered", "cancelled"] as const) {
     await prisma.order.update({where:{id:delivered.id},data:{status}});
-    const rawBody = Buffer.from(JSON.stringify({event:"payment.captured",payload:{payment:{entity:{id:prefix+"-payment",order_id:razorpayOrderId}}}}));
+    const rawBody = Buffer.from(JSON.stringify({event:"payment.captured",payload:{payment:{entity:{id:razorpayPaymentId,order_id:razorpayOrderId,amount:30000,currency:"INR",status:"captured",captured:true,amount_refunded:0}}}}));
     const signatureHeader = createHmac("sha256", env.RAZORPAY_WEBHOOK_SECRET).update(rawBody).digest("hex");
     await processRazorpayWebhook({rawBody,signatureHeader,eventIdHeader:prefix+status+Date.now()});
     assert.equal((await prisma.order.findUniqueOrThrow({where:{id:delivered.id}})).status,status);
@@ -407,7 +406,7 @@ async function main() {
     else assert.equal((await verifyPayment(verification,account1.id)).data.status,status);
   }
   await prisma.payment.update({where:{orderId:delivered.id},data:{status:"refunded"}});
-  const refundReplay = Buffer.from(JSON.stringify({event:"payment.captured",payload:{payment:{entity:{id:prefix+"-payment",order_id:razorpayOrderId}}}}));
+  const refundReplay = Buffer.from(JSON.stringify({event:"payment.captured",payload:{payment:{entity:{id:razorpayPaymentId,order_id:razorpayOrderId,amount:30000,currency:"INR",status:"captured",captured:true,amount_refunded:0}}}}));
   await processRazorpayWebhook({rawBody:refundReplay,signatureHeader:createHmac("sha256",env.RAZORPAY_WEBHOOK_SECRET).update(refundReplay).digest("hex"),eventIdHeader:prefix+"refund"+Date.now()});
   assert.equal((await prisma.payment.findUniqueOrThrow({where:{orderId:delivered.id}})).status,"refunded");
   assert.equal((await prisma.order.findUniqueOrThrow({where:{id:delivered.id}})).status,"cancelled");

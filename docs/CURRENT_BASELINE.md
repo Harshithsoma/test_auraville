@@ -1,6 +1,8 @@
 # Current baseline
 
-Audit date 2026-12-27 UTC. Repository `/Users/harshithsoma/Projects/auraville`, branch `main`, commit `7356ada3d6ac7d12b684c83900e4a596ac9be35e`, last commit 2026-09-20. Remote main was checked with `git ls-remote` and matched. Start and pre-documentation worktrees were clean. This audit adds only the three requested documents and root guidance. Validation refreshed ignored build artifacts.
+Current Phase 16A checkpoint (2026-12-30 UTC): main HEAD fffb7116c43b987315311fbccf6a3dd68eefff30 with retained uncommitted work. Node 24.24.0 is locally qualified; production runtime remains unverified. See [Phase 15 handoff](PHASE_15_SECURITY_HANDOFF.md) and [Phase 16A](PHASE_16A_UI_UX_BENCHMARK_AND_ASSESSMENT.md).
+
+Historical audit date 2026-12-27 UTC. Repository `/Users/harshithsoma/Projects/auraville`, branch `main`, commit `7356ada3d6ac7d12b684c83900e4a596ac9be35e`, last commit 2026-09-20. Remote main was checked with `git ls-remote` and matched. Start and pre-documentation worktrees were clean. This audit adds only the three requested documents and root guidance. Validation refreshed ignored build artifacts.
 
 **AURAVILLE READY TO RESUME DEVELOPMENT WITH KNOWN LIMITATIONS**
 
@@ -40,7 +42,7 @@ Order details use an allowlisted method from signed Razorpay webhook metadata al
 
 Existing Docker PostgreSQL 16.15 was verified bound to loopback. The dedicated Phase 10B regression database has 17 migrations. The separate Phase 10C rehearsal database has all 18. Current tests used each only for its stated purpose. The public readiness endpoint verifies a database connection. Hosted commit, migration status and drift remain unknown.
 
-Node 20.11.1 and npm 10.2.4 worked. Next requires Node >=20.9. The two v3 lockfiles agree with installed direct versions checked. To restore dependencies use `npm ci` independently at root and inside backend. For source development use `npm run dev` in each, with the API on 8080 and Next normally on 3000. Choose a loopback database and align frontend/CORS origins first. Prisma generation is already part of backend dev and build. Backend startup starts Express and shutdown disconnects Prisma. The checked package scripts do not automatically migrate or seed. Actual Render/Vercel dashboard commands are unknown.
+In the historical audit, Node 20.11.1 and npm 10.2.4 worked. Next requires Node >=20.9. The two v3 lockfiles agree with installed direct versions checked. To restore dependencies use `npm ci` independently at root and inside backend. For source development use `npm run dev` in each, with the API on 8080 and Next normally on 3000. Choose a loopback database and align frontend/CORS origins first. Prisma generation is already part of backend dev and build. Backend startup starts Express and shutdown disconnects Prisma. The checked package scripts do not automatically migrate or seed. Actual Render/Vercel dashboard commands are unknown.
 
 ## Environment limitations
 
@@ -78,9 +80,49 @@ Node 20.11.1 and npm 10.2.4 worked. Next requires Node >=20.9. The two v3 lockfi
 
 The terminal failure diagnostic uses local application code and synthetic signed input. No provider webhook or browser payment was involved. Production-sized locking, hosted webhook order/retry, actual refund workflow, true responsive device behavior and multi-tab sessions remain open validation.
 
+## Phase 15A security continuity
+
+Source/configuration assessment completed on `main` at `fffb711`; deployed Vercel/Render revisions and settings remain unknown. Private evidence is stored outside Git in the local sibling directory `../auraville-security-private/phase-15a/`. Scope includes identity, provider/financial resilience, dependencies, browser/data isolation and operational controls. Recorded priority: 0 Critical, 5 High, 9 Medium, 1 Low, 1 Informational. These are local assessment priorities, not confirmed live vulnerabilities. Existing Phase 12–14 evidence and all readiness gates remain open where previously qualified. 15B begins only after explicit owner approval.
+
+## Phase 15B infrastructure continuity
+
+Infrastructure assessment is partially verified. Deployment identity, environment isolation, privileged access, and provider controls remain open. Private evidence is stored outside Git in the local sibling directory `../auraville-security-private/phase-15b/`. Consolidated risk priorities: 0 Critical, 6 High, 10 Medium, 1 Low, 1 Informational, not counts of live vulnerabilities. Prior local and isolated results retain their original scope. Owner dashboard evidence and explicit Phase 15C approval are required.
+
+## Phase 15C-0 isolation
+
+Supported local runtime and database commands require an explicit disposable target and verify its identity before writes. Guardrail and isolated PostgreSQL checks passed. Hosted environment isolation remains unverified. Private evidence is stored outside Git in `../auraville-security-private/phase-15c/`.
+
+## Phase 15C Batch 1 continuity
+
+Targeted session, authentication and recovery controls passed isolated verification. Broader acceptance, owner-dependent privileged access, and hosted qualification remain open. Restricted evidence is in the existing private Phase 15C directory. Await owner review before any further remediation.
+
+## Phase 15C Batch 2 continuity
+
+Priority dependency remediation and representative isolated tests passed. Full dependency acceptance is partial, including owner decisions on additional compatibility work and hosted verification. Private evidence and SBOMs are restricted to the existing private Phase 15C directory. Wait for owner review before starting Batch 3.
+
 ## Resumption order
 
 1. Use explicit local database overrides and start from the passing checks above.
 2. Preserve local P-01, P-02 and P-03 verification. Keep historical and hosted verification separate. Preserve scoped 14A/14B verification and obtain separate approval for Phase 15.
 3. Capture hosted commit and migration metadata, then run hosted Razorpay Test Mode with an isolated account, safe inventory and webhook event evidence.
 4. Address session/cart races and catalog/security debt alongside related enhancements. Keep changes scoped and update these documents with fresh evidence.
+
+## Phase 15C Batch 3 continuity
+
+Payment recovery and existing checkout/fulfillment behavior passed isolated verification. Hosted recovery ownership, provider Test Mode, retention and release checks remain open. Detailed evidence is private. Stop for owner review before Batch 4.
+
+## Phase 15C Batch 4 continuity
+
+Input, media and selected API abuse controls passed isolated checks. Hosted qualification, dependency compatibility and operational acceptance remain open. Detailed findings are private. Batch 5 requires owner approval.
+
+## Phase 15C Batch 5 continuity
+
+Scoped browser and sensitive-data controls were verified locally. Hosted compatibility and all release gates remain open; detailed evidence is private. Wait for explicit owner approval before Phase 15D or 15E.
+
+## Security qualification step 1
+
+Node 24.24.0 and backend Zod 4.6.7 passed scoped isolated macOS builds, database safety, regression and representative Chromium checks. The candidate retains the prior collection limits, request contracts and data guards. The shared source and lockfile reflect the backend change; hosted runtime and artifact parity remain unverified. Existing release gates are unchanged. Detailed evidence is in the private security records.
+
+## Phase 16 continuity
+
+[Greenhouse handoff](PHASE_16_UI_UX_HANDOFF.md) and [Phase 16G qualification](PHASE_16G_ACCESSIBILITY_AND_RESPONSIVE_QUALIFICATION.md) record scoped local browser, responsive and accessibility results. Physical-device and assistive-technology evidence, 200% text enlargement/zoom retests, owner visual and content acceptance, hosted verification and security gates remain open. Historical migrations and the retained backend are unchanged. No Git checkpoint or Phase 17 execution authorized.

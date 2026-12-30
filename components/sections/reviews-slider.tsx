@@ -414,7 +414,7 @@ export function ReviewsSlider({
     >
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 id="reviews-title" className="text-2xl font-bold sm:text-3xl">
+          <h2 id="reviews-title" className="editorial-heading text-2xl sm:text-3xl">
             {title?.trim() || "Reviews"}
           </h2>
           {subtitle?.trim() ? (

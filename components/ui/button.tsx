@@ -10,14 +10,14 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 const styles = {
   primary:
-    "bg-[var(--leaf-deep)] text-white hover:bg-[var(--leaf)] disabled:cursor-not-allowed disabled:opacity-60",
+    "bg-[var(--leaf-deep)] text-white hover:bg-[var(--leaf)]",
   secondary:
-    "border border-[var(--line)] bg-white text-[var(--foreground)] hover:border-[var(--leaf)] hover:text-[var(--leaf-deep)]",
+    "border border-[var(--control-line)] bg-[var(--surface)] text-[var(--foreground)] hover:border-[var(--leaf)] hover:text-[var(--leaf-deep)]",
   ghost: "text-[var(--leaf-deep)] hover:bg-[var(--mint)]",
   destructive:
-    "border border-[#e7c9c6] bg-[#fff5f4] text-[var(--coral)] hover:border-[var(--coral)] hover:bg-[#ffeaea] disabled:cursor-not-allowed disabled:opacity-60",
+    "border border-[var(--coral)] bg-[var(--rose)] text-[var(--coral)] hover:border-[var(--coral)] hover:bg-[#f3dcd7]",
   utility:
-    "border border-[var(--line)] bg-[var(--mint)] text-[var(--leaf-deep)] hover:border-[var(--leaf)] disabled:cursor-not-allowed disabled:opacity-60"
+    "border border-[var(--control-line)] bg-[var(--mint)] text-[var(--leaf-deep)] hover:border-[var(--leaf)]"
 };
 
 export function Button({
@@ -28,7 +28,7 @@ export function Button({
   ...props
 }: ButtonProps) {
   const classes = clsx(
-    "focus-ring inline-flex min-h-11 items-center justify-center rounded-lg px-5 py-3 text-sm font-semibold transition active:scale-[0.98]",
+    "focus-ring inline-flex min-h-11 items-center justify-center rounded-[var(--radius-control)] px-5 py-3 text-sm font-semibold motion-safe:transition-colors disabled:cursor-not-allowed disabled:border-[var(--control-line)] disabled:bg-[var(--disabled-surface)] disabled:text-[var(--disabled-ink)]",
     styles[variant],
     className
   );

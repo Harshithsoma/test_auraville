@@ -63,7 +63,7 @@ export function BrandStoryImage({
             <p className="text-xs font-medium uppercase tracking-[0.18em] text-[var(--leaf)] sm:text-sm">
               {eyebrow?.trim() || "Why Auraville"}
             </p>
-            <h2 className="mt-5 text-3xl font-semibold leading-tight text-[var(--leaf-deep)] sm:text-4xl lg:text-[3.25rem] lg:leading-[1.08]">
+            <h2 className="editorial-heading mt-5 text-3xl leading-tight text-[var(--leaf-deep)] sm:text-4xl lg:text-[3.25rem] lg:leading-[1.08]">
               {title?.trim() || "A thoughtful Indian food brand built around palmyra sprout."}
             </h2>
             <p className="mt-6 text-base leading-8 text-[var(--ink-soft)] sm:text-lg">

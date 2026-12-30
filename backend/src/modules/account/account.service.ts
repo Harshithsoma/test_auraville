@@ -1,3 +1,4 @@
+import { replacePassword } from "../auth/session-state";
 import { prisma } from "../../prisma/prisma.service";
 import type { Prisma } from "@prisma/client";
 import { HttpError } from "../../utils/http-error";
@@ -354,17 +355,11 @@ export async function updateUserPassword(params: {
   }
 
   const nextPasswordHash = await passwordHash(params.newPassword);
-  await prisma.user.update({
-    where: { id: params.userId },
-    data: {
-      passwordHash: nextPasswordHash,
-      passwordUpdatedAt: new Date()
-    }
-  });
+  await prisma.$transaction((tx) => replacePassword(tx, params.userId, user.passwordHash, nextPasswordHash));
 
   return {
     data: {
-      message: "Password updated successfully."
+      message: "Password updated successfully. Please sign in again."
     }
   };
 }

@@ -4,26 +4,7 @@ const emailSchema = z.string().trim().email().transform((value) => value.toLower
 const otpSchema = z.string().trim().regex(/^\d{6}$/);
 const signupPasswordSchema = z
   .string()
-  .min(5, "Password must be at least 5 characters");
-
-export const sendOtpSchema = z.object({
-  params: z.object({}).passthrough(),
-  query: z.object({}).passthrough(),
-  body: z.object({
-    email: emailSchema
-  })
-});
-
-export const verifyOtpSchema = z.object({
-  params: z.object({}).passthrough(),
-  query: z.object({}).passthrough(),
-  body: z.object({
-    email: emailSchema,
-    otp: otpSchema,
-    name: z.string().trim().min(1).max(120).optional(),
-    phone: z.string().trim().regex(/^\+?[0-9]{10,15}$/).optional()
-  })
-});
+  .min(15, "Password must be at least 15 characters").max(128);
 
 export const signupOtpSendSchema = z.object({
   params: z.object({}).passthrough(),
@@ -34,7 +15,7 @@ export const signupOtpSendSchema = z.object({
       email: emailSchema,
       phone: z.string().trim().min(6).max(30),
       password: signupPasswordSchema,
-      confirmPassword: z.string().min(1)
+      confirmPassword: z.string().min(1).max(128)
     })
     .refine((value) => value.password === value.confirmPassword, {
       message: "Passwords do not match",
@@ -79,7 +60,7 @@ export const loginPasswordSchema = z.object({
   query: z.object({}).passthrough(),
   body: z.object({
     identifier: z.string().trim().min(3).max(255),
-    password: z.string().min(1)
+    password: z.string().min(1).max(1024)
   })
 });
 
@@ -99,7 +80,7 @@ export const forgotPasswordResetSchema = z.object({
       identifier: z.string().trim().min(3).max(255),
       otp: otpSchema,
       newPassword: signupPasswordSchema,
-      confirmPassword: z.string().min(1)
+      confirmPassword: z.string().min(1).max(128)
     })
     .refine((value) => value.newPassword === value.confirmPassword, {
       message: "Passwords do not match",
@@ -125,8 +106,6 @@ export const meSchema = z.object({
   body: z.object({}).passthrough()
 });
 
-export type SendOtpValidatedInput = z.infer<typeof sendOtpSchema>;
-export type VerifyOtpValidatedInput = z.infer<typeof verifyOtpSchema>;
 export type SignupOtpSendValidatedInput = z.infer<typeof signupOtpSendSchema>;
 export type SignupOtpVerifyValidatedInput = z.infer<typeof signupOtpVerifySchema>;
 export type LoginOtpSendValidatedInput = z.infer<typeof loginOtpSendSchema>;

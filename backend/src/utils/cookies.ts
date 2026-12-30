@@ -24,7 +24,7 @@ export function clearRefreshCookie(response: Response): void {
 
 function getCsrfCookieOptions(expiresAt?: Date) {
   return {
-    httpOnly: false,
+    httpOnly: true,
     secure: env.NODE_ENV === "production",
     sameSite: "lax" as const,
     path: "/",

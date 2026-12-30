@@ -98,8 +98,11 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <JsonLd id="auraville-website-json-ld" data={websiteJsonLd} />
         <RouteProgress />
         <AuthSessionBootstrap />
+        <a className="focus-ring sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[140] focus:rounded-lg focus:bg-[var(--surface)] focus:p-3" href="#main-content">
+          Skip to main content
+        </a>
         <Header />
-        <main className="min-h-[calc(100svh-5rem)]">{children}</main>
+        <main id="main-content" tabIndex={-1} className="min-h-[calc(100svh-5rem)]">{children}</main>
         <Footer />
         <CartDrawer />
       </body>

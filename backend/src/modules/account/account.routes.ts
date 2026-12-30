@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { passwordChangeRateLimiter } from "../../middleware/rate-limit.middleware";
 import { requireAuth } from "../../middleware/auth.middleware";
 import { validateRequest } from "../../middleware/validate.middleware";
 import {
@@ -54,5 +55,6 @@ accountRouter.patch(
   "/account/password",
   validateRequest(updateAccountPasswordSchema),
   requireAuth,
+  passwordChangeRateLimiter,
   updateUserPasswordController
 );

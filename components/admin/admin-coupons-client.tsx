@@ -414,7 +414,7 @@ export function AdminCouponsClient() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-sm font-semibold uppercase text-[var(--coral)]">Admin</p>
-            <h1 className="mt-2 text-3xl font-semibold">Coupons</h1>
+            <h1 className="mt-1 text-2xl font-semibold">Coupons</h1>
             <p className="mt-2 text-sm text-[var(--muted)]">Manage discounts, validity windows, and usage limits.</p>
           </div>
           <Button type="button" variant="secondary" onClick={() => void loadCoupons(page, limit, filters)}>
@@ -491,21 +491,21 @@ export function AdminCouponsClient() {
           </div>
         ) : (
           <>
-            <div className="mt-4 hidden overflow-x-auto rounded-lg border border-[var(--line)] xl:block">
+            <div tabIndex={0} role="region" aria-label="Coupons table" className="focus-ring mt-4 hidden overflow-x-auto rounded-lg border border-[var(--line)] xl:block">
               <table className="min-w-full text-xs">
                 <thead className="bg-[var(--mint)] text-left uppercase tracking-wide text-[var(--muted)]">
                   <tr>
-                    <th className="px-3 py-3">Code</th>
-                    <th className="px-3 py-3">Customer Text</th>
-                    <th className="px-3 py-3">Type</th>
-                    <th className="px-3 py-3">Discount</th>
-                    <th className="px-3 py-3">Min / Max</th>
-                    <th className="px-3 py-3">Start</th>
-                    <th className="px-3 py-3">Expiry</th>
-                    <th className="px-3 py-3">Limits</th>
-                    <th className="px-3 py-3">Used</th>
-                    <th className="px-3 py-3">Active</th>
-                    <th className="px-3 py-3">Actions</th>
+                    <th scope="col" className="px-3 py-2">Code</th>
+                    <th scope="col" className="px-3 py-3">Customer Text</th>
+                    <th scope="col" className="px-3 py-3">Type</th>
+                    <th scope="col" className="px-3 py-3">Discount</th>
+                    <th scope="col" className="px-3 py-3">Min / Max</th>
+                    <th scope="col" className="px-3 py-3">Start</th>
+                    <th scope="col" className="px-3 py-3">Expiry</th>
+                    <th scope="col" className="px-3 py-3">Limits</th>
+                    <th scope="col" className="px-3 py-3">Used</th>
+                    <th scope="col" className="px-3 py-3">Active</th>
+                    <th scope="col" className="px-3 py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -583,7 +583,7 @@ export function AdminCouponsClient() {
                     Status: {coupon.isActive ? "Active" : "Disabled"} | Starts: {formatDate(coupon.startsAt)} | Expires:{" "}
                     {formatDate(coupon.expiresAt)}
                   </p>
-                  <div className="mt-3 flex gap-2">
+                  <div className="mt-3 flex flex-wrap gap-2">
                     <Button className="flex-1" type="button" variant="secondary" onClick={() => beginEdit(coupon)}>
                       Edit
                     </Button>
@@ -610,7 +610,7 @@ export function AdminCouponsClient() {
               ))}
             </div>
 
-            <div className="mt-4 flex items-center justify-between text-sm">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm">
               <p className="text-[var(--muted)]">
                 Page {pagination.page} of {Math.max(pagination.totalPages, 1)} ({pagination.total} coupons)
               </p>
@@ -656,8 +656,7 @@ export function AdminCouponsClient() {
         </div>
 
         {formError ? (
-          <div className="mt-4 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-3 text-sm text-[var(--coral)]">
-            {formError}
+          <div role="alert" className="mt-4 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-3 text-sm text-[var(--coral)]">{formError}
           </div>
         ) : null}
         {formMessage ? (

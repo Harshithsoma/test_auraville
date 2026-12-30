@@ -2,7 +2,7 @@ import type { InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes 
 import { clsx } from "clsx";
 
 const fieldClass =
-  "focus-ring w-full rounded-lg border border-[var(--line)] bg-white px-4 py-3 text-sm text-[var(--foreground)] transition placeholder:text-[#84958a] focus:border-[var(--leaf)]";
+  "focus-ring min-h-11 w-full rounded-[var(--radius-control)] border border-[var(--control-line)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] focus:border-[var(--focus)] aria-invalid:border-[var(--coral)] disabled:cursor-not-allowed disabled:bg-[var(--disabled-surface)] disabled:text-[var(--disabled-ink)]";
 
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={clsx(fieldClass, className)} {...props} />;

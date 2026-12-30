@@ -250,7 +250,7 @@ export function AdminCategoriesClient() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-sm font-semibold uppercase text-[var(--coral)]">Admin</p>
-            <h1 className="mt-2 text-3xl font-semibold">Categories</h1>
+            <h1 className="mt-1 text-2xl font-semibold">Categories</h1>
             <p className="mt-2 text-sm text-[var(--muted)]">
               Categories group products for filtering, discovery, and admin organization.
             </p>
@@ -281,16 +281,16 @@ export function AdminCategoriesClient() {
             No categories found.
           </div>
         ) : (
-          <div className="mt-4 overflow-x-auto rounded-lg border border-[var(--line)]">
+          <div tabIndex={0} role="region" aria-label="Categories table" className="focus-ring mt-4 overflow-x-auto rounded-lg border border-[var(--line)]">
             <table className="min-w-full text-sm">
               <thead className="bg-[var(--mint)] text-left text-xs uppercase tracking-wide text-[var(--muted)]">
                 <tr>
-                  <th className="px-3 py-3">Name</th>
-                  <th className="px-3 py-3">Slug</th>
-                  <th className="px-3 py-3">Products</th>
-                  <th className="px-3 py-3">Created</th>
-                  <th className="px-3 py-3">Updated</th>
-                  <th className="px-3 py-3">Actions</th>
+                  <th scope="col" className="px-3 py-2">Name</th>
+                  <th scope="col" className="px-3 py-3">Slug</th>
+                  <th scope="col" className="px-3 py-3">Products</th>
+                  <th scope="col" className="px-3 py-3">Created</th>
+                  <th scope="col" className="px-3 py-3">Updated</th>
+                  <th scope="col" className="px-3 py-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -348,8 +348,7 @@ export function AdminCategoriesClient() {
         </div>
 
         {formError ? (
-          <div className="mt-4 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-3 text-sm text-[var(--coral)]">
-            {formError}
+          <div role="alert" className="mt-4 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-3 text-sm text-[var(--coral)]">{formError}
           </div>
         ) : null}
         {formMessage ? (

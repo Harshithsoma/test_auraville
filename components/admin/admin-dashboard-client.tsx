@@ -54,13 +54,13 @@ export function AdminDashboardClient() {
   }, []);
 
   return (
-    <section className="rounded-lg border border-[var(--line)] bg-white p-5 md:p-7">
+    <section className="panel-surface p-4 sm:p-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-sm font-semibold uppercase text-[var(--coral)]">Admin Dashboard</p>
-          <h1 className="mt-3 text-3xl font-semibold">Auraville admin workspace</h1>
+          <h1 className="mt-3 text-3xl font-semibold">Operations overview</h1>
           <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-            Launch-critical operations snapshot for orders and catalog.
+            Order activity, paid revenue and inventory in one view.
           </p>
         </div>
         <Button type="button" variant="secondary" onClick={() => void loadMetrics()} disabled={isLoading}>
@@ -69,51 +69,51 @@ export function AdminDashboardClient() {
       </div>
 
       {errorMessage ? (
-        <div className="mt-5 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-3 text-sm text-[var(--coral)]">
+        <div role="alert" className="mt-5 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-3 text-sm text-[var(--coral)]">
           {errorMessage}
         </div>
       ) : null}
 
-      <div className="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <article className="rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4">
+      <div className="mt-5 grid gap-px overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--line)] sm:grid-cols-2 xl:grid-cols-3">
+        <article className="min-w-0 bg-[var(--surface)] p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Total Orders</p>
-          <p className="mt-2 text-2xl font-semibold">{metrics?.totalOrders ?? (isLoading ? "..." : "0")}</p>
-          <Button className="mt-4" href="/admin/orders" variant="secondary">
+          <p className="numeric mt-2 break-words text-2xl font-semibold">{metrics?.totalOrders ?? (isLoading ? "…" : "Unavailable")}</p>
+          <Button className="mt-4" href="/admin/orders" variant="ghost">
             View orders
           </Button>
         </article>
 
-        <article className="rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Today Orders</p>
-          <p className="mt-2 text-2xl font-semibold">{metrics?.todayOrders ?? (isLoading ? "..." : "0")}</p>
-          <Button className="mt-4" href="/admin/orders" variant="secondary">
-            Open today orders
+        <article className="min-w-0 bg-[var(--surface)] p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Orders today</p>
+          <p className="numeric mt-2 break-words text-2xl font-semibold">{metrics?.todayOrders ?? (isLoading ? "…" : "Unavailable")}</p>
+          <Button className="mt-4" href="/admin/orders" variant="ghost">
+            Open orders
           </Button>
         </article>
 
-        <article className="rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Today Revenue</p>
-          <p className="mt-2 text-2xl font-semibold">
-            {metrics ? formatPrice(metrics.todayRevenue) : isLoading ? "..." : formatPrice(0)}
+        <article className="min-w-0 bg-[var(--surface)] p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Paid revenue today</p>
+          <p className="numeric mt-2 break-words text-2xl font-semibold">
+            {metrics ? formatPrice(metrics.todayRevenue) : isLoading ? "…" : "Unavailable"}
           </p>
           <p className="mt-1 text-xs text-[var(--muted)]">Successful paid orders only</p>
-          <Button className="mt-4" href="/admin/orders" variant="secondary">
-            Open revenue orders
+          <Button className="mt-4" href="/admin/orders" variant="ghost">
+            Review orders
           </Button>
         </article>
 
-        <article className="rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Pending Orders</p>
-          <p className="mt-2 text-2xl font-semibold">{metrics?.pendingOrders ?? (isLoading ? "..." : "0")}</p>
-          <Button className="mt-4" href="/admin/orders" variant="secondary">
-            Fulfillment queue
+        <article className="min-w-0 bg-[var(--surface)] p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Pending orders</p>
+          <p className="numeric mt-2 break-words text-2xl font-semibold">{metrics?.pendingOrders ?? (isLoading ? "…" : "Unavailable")}</p>
+          <Button className="mt-4" href="/admin/orders" variant="ghost">
+            View order statuses
           </Button>
         </article>
 
-        <article className="rounded-lg border border-[var(--line)] bg-[var(--mint)] p-4">
+        <article className="min-w-0 bg-[var(--surface)] p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Low Stock Products</p>
-          <p className="mt-2 text-2xl font-semibold">{metrics?.lowStockProducts ?? (isLoading ? "..." : "0")}</p>
-          <Button className="mt-4" href="/admin/products" variant="secondary">
+          <p className="numeric mt-2 break-words text-2xl font-semibold">{metrics?.lowStockProducts ?? (isLoading ? "…" : "Unavailable")}</p>
+          <Button className="mt-4" href="/admin/products" variant="ghost">
             Check inventory
           </Button>
         </article>

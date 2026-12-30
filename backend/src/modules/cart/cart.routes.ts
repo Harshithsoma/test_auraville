@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { cartPriceRateLimiter } from "../../middleware/rate-limit.middleware";
 import { requireAuth } from "../../middleware/auth.middleware";
 import { validateRequest } from "../../middleware/validate.middleware";
 import {
@@ -19,7 +20,7 @@ import {
 
 export const cartRouter = Router();
 
-cartRouter.post("/cart/price", validateRequest(cartPriceSchema), cartPriceController);
+cartRouter.post("/cart/price", cartPriceRateLimiter, validateRequest(cartPriceSchema), cartPriceController);
 cartRouter.get("/cart/items", requireAuth, getAccountCartController);
 cartRouter.post(
   "/cart/items",

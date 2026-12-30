@@ -29,6 +29,9 @@ export function ProductGridClient({ filters, initial, initialCategories, initial
   const visibleProducts = [...(initial?.data ?? []), ...extra];
   const categories = Array.from(new Set([...initialCategories, ...(filters.category ? [filters.category] : [])]));
 
+  const priceActive = filters.minPrice !== undefined || filters.maxPrice !== undefined;
+  const hasFilters = Boolean(filters.category || filters.search || priceActive || filters.sort !== "newest");
+
   function navigate(next: ShopFilters) {
     setError(undefined);
     const link = shopUrl(next);
@@ -71,8 +74,12 @@ export function ProductGridClient({ filters, initial, initialCategories, initial
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[260px_1fr]">
-      <aside className="h-fit rounded-lg border border-[var(--line)] bg-white p-5 lg:sticky lg:top-28">
+    <div className="grid min-w-0 gap-5 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8">
+      <details className="group panel-surface h-fit min-w-0 p-4 lg:sticky lg:top-28">
+        <summary className="focus-ring flex min-h-11 cursor-pointer items-center justify-between gap-2 font-semibold">
+          Filters and sort <span aria-hidden="true" className="text-sm text-[var(--muted)]"><span className="group-open:hidden">+</span><span className="hidden group-open:inline">−</span></span>
+        </summary>
+        <div className="mt-3 border-t border-[var(--line)] pt-3">
         <div>
           <label className="text-sm font-semibold" htmlFor="category">Category</label>
           <Select className="mt-2" id="category" value={filters.category ?? ""} disabled={navigating}
@@ -109,23 +116,33 @@ export function ProductGridClient({ filters, initial, initialCategories, initial
             <Button className="mt-3 w-full" type="submit" variant="secondary">Apply price range</Button>
           </fieldset>
         </form>
-      </aside>
+      </div>
+      </details>
 
-      <section aria-live="polite" aria-busy={navigating || isLoadingMore}>
+      <section className="min-w-0" aria-label="Catalog results">
         <div className="flex flex-col justify-between gap-3 border-b border-[var(--line)] pb-5 sm:flex-row sm:items-center">
-          <p className="text-sm text-[var(--muted)]">
+          <p role="status" className="text-sm text-[var(--muted)]">
             {navigating ? "Updating products..." : pagination
               ? `${visibleProducts.length} shown of ${pagination.total} ${pagination.total === 1 ? "product" : "products"}`
               : "Products unavailable"}
           </p>
-          <Button type="button" variant="ghost" disabled={navigating} onClick={() => {
+          {hasFilters ? <Button type="button" variant="ghost" disabled={navigating} onClick={() => {
             setMinPrice(""); setMaxPrice("");
             navigate({ sort: "newest" });
-          }}>Reset filters</Button>
+          }}>Clear filters</Button> : null}
         </div>
 
+        {hasFilters ? (
+          <p className="mt-3 break-words text-sm text-[var(--muted)]">
+            Applied: {filters.category ?? "All categories"}
+            {filters.search ? ` · Search: ${filters.search}` : ""}
+            {filters.minPrice !== undefined ? ` · Min ₹${filters.minPrice}` : ""}
+            {filters.maxPrice !== undefined ? ` · Max ₹${filters.maxPrice}` : ""}
+            {filters.sort === "price-asc" ? " · Price: low to high" : filters.sort === "price-desc" ? " · Price: high to low" : filters.sort === "popular" ? " · Popular" : ""}
+          </p>
+        ) : null}
         {error || initialError ? (
-          <div role="status" className="mt-6 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-4 text-sm text-[#a84843]">
+          <div role="status" className="mt-6 rounded-lg border border-[var(--line)] bg-[var(--rose)] p-4 text-sm text-[var(--coral)]">
             {error ?? initialError}
             {initialError && !initial ? (
               <button className="focus-ring ml-2 underline" type="button"
@@ -135,7 +152,7 @@ export function ProductGridClient({ filters, initial, initialCategories, initial
         ) : null}
 
         {visibleProducts.length ? (
-          <div className="mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {visibleProducts.map((product, index) => (
               <ProductCard key={product.id} priority={index < 3} product={product} />
             ))}
@@ -143,7 +160,7 @@ export function ProductGridClient({ filters, initial, initialCategories, initial
         ) : !initialError && !navigating ? (
           <div className="mt-8 rounded-lg border border-[var(--line)] bg-white p-8 text-center">
             <h2 className="text-xl font-semibold">No products match this filter.</h2>
-            <p className="mt-2 text-sm text-[var(--muted)]">Reset filters to see the full palmyra range.</p>
+            <p className="mt-2 text-sm text-[var(--muted)]">Clear filters to see the full palmyra range.</p>
           </div>
         ) : null}
 

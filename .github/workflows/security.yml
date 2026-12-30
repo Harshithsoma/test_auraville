@@ -1,0 +1,120 @@
+name: Security CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Source and secret checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify workflow syntax and scan for secrets without credential validation
+        shell: bash
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          curl --disable -fsSL --max-time 60 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$work/actionlint.tgz"
+          curl --disable -fsSL --max-time 60 https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_linux_x64.tar.gz -o "$work/betterleaks.tgz"
+          (cd "$work"; sha256sum -c <<'SUMS'
+          8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tgz
+          08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac  betterleaks.tgz
+          SUMS
+          tar -xOzf actionlint.tgz actionlint > actionlint
+          tar -xOzf betterleaks.tgz betterleaks > betterleaks
+          chmod 700 actionlint betterleaks)
+          "$work/actionlint"
+          # Do not honor check-in suppressions or print source excerpts into logs.
+          for scan in git fs; do
+            rc=0
+            env -i PATH="$PATH" HOME="$work" "$work/betterleaks" "$scan" . --redact --no-allow-signatures --silent >"$work/scan.log" 2>&1 || rc=$?
+            if (( rc != 0 )); then
+              echo "::error::Secret scan ($scan) failed (exit $rc). Triage privately with redaction."
+              exit "$rc"
+            fi
+          done
+      - name: Verify lock provenance and check high-risk code patterns
+        run: |
+          node scripts/security/policy.mjs --lock-only
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+          node scripts/security/policy.mjs
+
+  dependencies:
+    name: Dependency advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace: ['.', backend]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - run: node scripts/security/policy.mjs --lock-only
+      - name: Audit full lockfile (including tools)
+        working-directory: ${{ matrix.workspace }}
+        run: npm audit --package-lock-only --audit-level=high --registry=https://registry.npmjs.org
+
+  build:
+    name: Clean compile and build integrity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - run: bash scripts/security/locked-install.sh
+      - run: docker pull node@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f
+      - run: bash scripts/security/offline-lab.sh build
+      - name: Record unsigned build manifest (never a deployable artifact)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: node scripts/security/provenance.mjs "$RUNNER_TEMP/auraville-build.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: auraville-build-integrity
+          path: ${{ runner.temp }}/auraville-build.json
+          if-no-files-found: error
+          retention-days: 7
+
+  regressions:
+    name: Offline security regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - run: bash scripts/security/locked-install.sh
+      - run: |
+          docker pull node@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f
+          docker pull postgres@sha256:5264710be20f409750ac6dc4e5706dcef929c87e241605463f0f9aefa932a8d9
+      - run: bash scripts/security/offline-lab.sh regressions

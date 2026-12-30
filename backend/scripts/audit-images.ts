@@ -1,5 +1,5 @@
-import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
+import { selectLocalDatabase, verifyLocalIdentity } from "../src/config/database-safety";
 
 type AuditTarget = {
   model: string;
@@ -16,7 +16,8 @@ type BrokenResult = AuditTarget & {
   recommendedAction: string;
 };
 
-const prisma = new PrismaClient();
+const target = selectLocalDatabase();
+const prisma = new PrismaClient({ datasourceUrl: target.url });
 const REQUEST_TIMEOUT_MS = 8_000;
 const MAX_CONCURRENCY = 8;
 
@@ -320,6 +321,7 @@ async function collectTargets(): Promise<AuditTarget[]> {
 }
 
 async function main() {
+  await verifyLocalIdentity(prisma, target);
   console.log("[audit:images] Starting local broken image audit...");
 
   const targets = await collectTargets();

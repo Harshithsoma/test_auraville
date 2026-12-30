@@ -16,12 +16,12 @@ export const metadata: Metadata = {
 
 export default function CartPage() {
   return (
-    <div className="container-page py-12 md:py-16">
+    <div className="container-page py-7 md:py-12">
       <div className="max-w-2xl">
         <p className="text-sm font-semibold uppercase text-[var(--coral)]">Cart</p>
-        <h1 className="mt-4 text-4xl font-semibold leading-tight sm:text-5xl">Your Auraville shelf.</h1>
+        <h1 className="editorial-heading mt-2 text-3xl leading-tight sm:text-4xl">Your cart</h1>
       </div>
-      <div className="mt-10">
+      <div className="mt-6">
         <CartLoader />
       </div>
     </div>

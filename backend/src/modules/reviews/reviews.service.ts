@@ -4,6 +4,10 @@ import { env } from "../../config/env";
 import type { AuthenticatedUser } from "../../middleware/auth.middleware";
 import { prisma } from "../../prisma/prisma.service";
 import { sha256 } from "../../utils/hash";
+import { escapeHtml } from "../../utils/html";
+import contentUrls from "../../utils/content-urls.cjs";
+const { isContentImageUrl } = contentUrls;
+import { logFailure } from "../../utils/diagnostics";
 import { HttpError } from "../../utils/http-error";
 import { hasVerifiedDelivery, purchaseEvidenceSelect } from "../orders/order-integrity";
 import { invalidateProductsListCache } from "../products/products.service";
@@ -47,8 +51,7 @@ function isValidEmail(email: string): boolean {
 function buildReviewLink(params: { token: string; rating: number }): string {
   const origin = env.FRONTEND_URL.replace(/\/+$/, "");
   const url = new URL("/review", origin);
-  url.searchParams.set("token", params.token);
-  url.searchParams.set("rating", String(params.rating));
+  url.hash = new URLSearchParams({ token: params.token, rating: String(params.rating) }).toString();
   return url.toString();
 }
 
@@ -57,7 +60,10 @@ function buildReviewEmail(params: {
   productImage: string;
   links: Array<{ rating: number; url: string }>;
 }) {
-  const subject = `How was your ${params.productName}?`;
+  const productName = params.productName.replace(/[\r\n]+/g, " ");
+  const htmlName = escapeHtml(productName);
+  const resolvedImage = isContentImageUrl(params.productImage) ? new URL(params.productImage, env.FRONTEND_URL).toString() : undefined;
+  const subject = `How was your ${productName}?`;
   const textLines = [
     `Thanks for your Auraville order. How was your ${params.productName}?`,
     "",
@@ -69,21 +75,19 @@ function buildReviewEmail(params: {
   const starsHtml = params.links
     .map(
       (item) =>
-        `<a href="${item.url}" style="text-decoration:none;font-size:24px;line-height:1;margin-right:8px;color:#c99a2e;">${"★".repeat(item.rating)}${"☆".repeat(5 - item.rating)}</a>`
+        `<a href="${escapeHtml(item.url)}" style="text-decoration:none;font-size:24px;line-height:1;margin-right:8px;color:#c99a2e;">${"★".repeat(item.rating)}${"☆".repeat(5 - item.rating)}</a>`
     )
     .join("");
 
   const htmlContent = `
   <div style="font-family:Arial,Helvetica,sans-serif;color:#1f2d26;line-height:1.5;">
-    <h2 style="margin:0 0 12px;">How was your ${params.productName}?</h2>
+    <h2 style="margin:0 0 12px;">How was your ${htmlName}?</h2>
     <p style="margin:0 0 12px;">Tap a star rating below to rate your delivered product.</p>
     <div style="margin:10px 0 16px;">${starsHtml}</div>
-    <a href="${params.links[4]?.url ?? params.links[0]?.url}" style="display:inline-block;background:#2f5d45;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700;">
+    <a href="${escapeHtml(params.links[4]?.url ?? params.links[0]?.url ?? "")}" style="display:inline-block;background:#2f5d45;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700;">
       Rate now
     </a>
-    <div style="margin-top:16px;">
-      <img src="${params.productImage}" alt="${params.productName}" style="max-width:220px;border-radius:12px;" />
-    </div>
+    ${resolvedImage ? `<div style="margin-top:16px;"><img src="${escapeHtml(resolvedImage)}" alt="${htmlName}" style="max-width:220px;border-radius:12px;" /></div>` : ""}
     <p style="margin:16px 0 0;">Auraville</p>
   </div>
   `.trim();
@@ -137,7 +141,8 @@ async function sendReviewRequestEmail(params: {
         textContent: content.textContent,
         htmlContent: content.htmlContent
       }),
-      signal: abortController.signal
+      signal: abortController.signal,
+      redirect: "error"
     });
   } finally {
     clearTimeout(timeout);
@@ -325,57 +330,54 @@ export async function createReview(params: {
   };
 }
 
-export async function createVerifiedReviewRating(params: {
-  user: AuthenticatedUser;
-  payload: VerifiedRateRequest;
-}): Promise<{ data: { reviewId: string; message: string } }> {
-  const { user, payload } = params;
+type VerifiedRating = { user: AuthenticatedUser; payload: VerifiedRateRequest };
 
-  await ensureValidProductForReview(payload.productId);
-  const result = await prisma.$transaction(async (tx) => {
-    // Serialize ratings for this product before calculating its shared aggregate.
-    await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "id" = ${payload.productId} FOR UPDATE`;
-    const target = await resolveDeliveredOrderItemForVerifiedReview(tx, { userId: user.id, payload });
-    const verifiedRatingKey = getVerifiedRatingKey(user.id, target.productId);
+async function persistVerifiedRating(tx: Prisma.TransactionClient, { user, payload }: VerifiedRating) {
+  // Serialize ratings for this product before calculating its shared aggregate.
+  await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "id" = ${payload.productId} FOR UPDATE`;
+  const target = await resolveDeliveredOrderItemForVerifiedReview(tx, { userId: user.id, payload });
+  const verifiedRatingKey = getVerifiedRatingKey(user.id, target.productId);
 
-    const review = await tx.review.upsert({
-      where: {
-        verifiedRatingKey
-      },
-      create: {
-        userId: user.id,
-        orderId: target.orderId,
-        orderItemId: target.orderItemId,
-        productId: target.productId,
-        name: snapshotName(user),
-        email: user.email.toLowerCase(),
-        rating: payload.rating,
-        subject: null,
-        body: "",
-        isVerifiedPurchase: true,
-        isApproved: false,
-        verifiedRatingKey,
-        textStatus: "NONE"
-      },
-      update: {
-        orderId: target.orderId,
-        orderItemId: target.orderItemId,
-        rating: payload.rating,
-        name: snapshotName(user),
-        email: user.email.toLowerCase(),
-        isVerifiedPurchase: true
-      },
-      select: {
-        id: true
-      }
-    });
-
-    await recomputeProductRating(tx, target.productId);
-    return review;
+  const review = await tx.review.upsert({
+    where: {
+      verifiedRatingKey
+    },
+    create: {
+      userId: user.id,
+      orderId: target.orderId,
+      orderItemId: target.orderItemId,
+      productId: target.productId,
+      name: snapshotName(user),
+      email: user.email.toLowerCase(),
+      rating: payload.rating,
+      subject: null,
+      body: "",
+      isVerifiedPurchase: true,
+      isApproved: false,
+      verifiedRatingKey,
+      textStatus: "NONE"
+    },
+    update: {
+      orderId: target.orderId,
+      orderItemId: target.orderItemId,
+      rating: payload.rating,
+      name: snapshotName(user),
+      email: user.email.toLowerCase(),
+      isVerifiedPurchase: true
+    },
+    select: {
+      id: true
+    }
   });
 
-  invalidateProductsListCache();
+  await recomputeProductRating(tx, target.productId);
+  return review;
+}
 
+export async function createVerifiedReviewRating(params: VerifiedRating): Promise<{ data: { reviewId: string; message: string } }> {
+  await ensureValidProductForReview(params.payload.productId);
+  const result = await prisma.$transaction(tx => persistVerifiedRating(tx, params));
+  invalidateProductsListCache();
   return {
     data: {
       reviewId: result.id,
@@ -513,113 +515,119 @@ export async function createVerifiedReviewFromEmailLink(params: {
   token: string;
   rating: number;
 }): Promise<{ data: { reviewId: string; message: string; productSlug: string } }> {
-  const tokenHash = sha256(params.token);
-  const tokenRecord = await prisma.reviewRequestToken.findUnique({
-    where: {
-      tokenHash
-    },
-    select: {
-      id: true,
-      userId: true,
-      productId: true,
-      orderId: true,
-      orderItemId: true,
-      usedAt: true,
-      expiresAt: true,
-      order: { select: purchaseEvidenceSelect },
-      product: {
-        select: {
-          slug: true
-        }
-      }
-    }
-  });
-
-  if (!tokenRecord || tokenRecord.expiresAt < new Date() || !hasVerifiedDelivery(tokenRecord.order)) {
-    throw new HttpError(400, "Invalid or expired review link", undefined, "INVALID_REVIEW_LINK");
-  }
-
-  if (tokenRecord.usedAt) {
-    const existing = await prisma.review.findUnique({
+  const response = await prisma.$transaction(async tx => {
+    const tokenHash = sha256(params.token);
+    await tx.$queryRaw`SELECT id FROM "ReviewRequestToken" WHERE "tokenHash" = ${tokenHash} FOR UPDATE`;
+    const tokenRecord = await tx.reviewRequestToken.findUnique({
       where: {
-        verifiedRatingKey: getVerifiedRatingKey(tokenRecord.userId, tokenRecord.productId)
+        tokenHash
       },
       select: {
-        id: true
+        id: true,
+        userId: true,
+        productId: true,
+        orderId: true,
+        orderItemId: true,
+        usedAt: true,
+        expiresAt: true,
+        order: { select: purchaseEvidenceSelect },
+        product: {
+          select: {
+            isActive: true,
+            slug: true
+          }
+        }
       }
     });
 
-    if (!existing) {
-      throw new HttpError(400, "Review link already used", undefined, "INVALID_REVIEW_LINK");
+    if (!tokenRecord || !tokenRecord.product.isActive || tokenRecord.expiresAt < new Date() || !hasVerifiedDelivery(tokenRecord.order)) {
+      throw new HttpError(400, "Invalid or expired review link", undefined, "INVALID_REVIEW_LINK");
     }
+
+    if (tokenRecord.usedAt) {
+      const existing = await tx.review.findUnique({
+        where: {
+          verifiedRatingKey: getVerifiedRatingKey(tokenRecord.userId, tokenRecord.productId)
+        },
+        select: {
+          id: true
+        }
+      });
+
+      if (!existing) {
+        throw new HttpError(400, "Review link already used", undefined, "INVALID_REVIEW_LINK");
+      }
+
+      return {
+        data: {
+          reviewId: existing.id,
+          message: "Rating already saved for this delivered product.",
+          productSlug: tokenRecord.product.slug
+        }
+      };
+    }
+
+    const order = await tx.order.findFirst({
+      where: {
+        id: tokenRecord.orderId,
+        userId: tokenRecord.userId,
+        status: "delivered"
+      },
+      select: {
+        id: true,
+        email: true,
+        user: {
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            phone: true,
+            role: true
+          }
+        }
+      }
+    });
+
+    if (!order || !order.user) {
+      throw new HttpError(400, "Review link is no longer valid", undefined, "INVALID_REVIEW_LINK");
+    }
+
+    const ratingResult = await persistVerifiedRating(tx, {
+      user: {
+        id: order.user.id,
+        email: order.user.email,
+        name: order.user.name,
+        phone: order.user.phone,
+        role: order.user.role
+      },
+      payload: {
+        orderId: tokenRecord.orderId,
+        orderItemId: tokenRecord.orderItemId,
+        productId: tokenRecord.productId,
+        rating: params.rating
+      }
+    });
+
+    await tx.reviewRequestToken.update({
+      where: {
+        id: tokenRecord.id
+      },
+      data: {
+        usedAt: new Date(),
+        suggestedRating: params.rating
+      }
+    });
 
     return {
       data: {
-        reviewId: existing.id,
-        message: "Rating already saved for this delivered product.",
+        reviewId: ratingResult.id,
+        message: "Rating saved. Optional written feedback can be submitted for approval.",
         productSlug: tokenRecord.product.slug
       }
     };
-  }
-
-  const order = await prisma.order.findFirst({
-    where: {
-      id: tokenRecord.orderId,
-      userId: tokenRecord.userId,
-      status: "delivered"
-    },
-    select: {
-      id: true,
-      email: true,
-      user: {
-        select: {
-          id: true,
-          email: true,
-          name: true,
-          phone: true,
-          role: true
-        }
-      }
-    }
   });
-
-  if (!order || !order.user) {
-    throw new HttpError(400, "Review link is no longer valid", undefined, "INVALID_REVIEW_LINK");
-  }
-
-  const ratingResult = await createVerifiedReviewRating({
-    user: {
-      id: order.user.id,
-      email: order.user.email,
-      name: order.user.name,
-      phone: order.user.phone,
-      role: order.user.role
-    },
-    payload: {
-      orderId: tokenRecord.orderId,
-      orderItemId: tokenRecord.orderItemId,
-      productId: tokenRecord.productId,
-      rating: params.rating
-    }
-  });
-
-  await prisma.reviewRequestToken.update({
-    where: {
-      id: tokenRecord.id
-    },
-    data: {
-      usedAt: new Date(),
-      suggestedRating: params.rating
-    }
-  });
-
-  return {
-    data: {
-      reviewId: ratingResult.data.reviewId,
-      message: ratingResult.data.message,
-      productSlug: tokenRecord.product.slug
-    }
-  };
+  invalidateProductsListCache();
+  return response;
 }
 
 export async function updateVerifiedReviewTextFromEmailLink(params: {
@@ -794,15 +802,7 @@ export async function sendDeliveredOrderReviewRequestEmails(orderId: string): Pr
           id: createdToken.id
         }
       }).catch(() => undefined);
-      if (env.NODE_ENV !== "test") {
-        // eslint-disable-next-line no-console
-        console.error("Review request email failed", {
-          orderId: order.id,
-          orderItemId: item.id,
-          recipient: maskEmail(order.email),
-          code: error instanceof HttpError ? error.errorCode : "REVIEW_EMAIL_SEND_FAILED"
-        });
-      }
+      if (env.NODE_ENV !== "test") logFailure("review_delivery_failed", { status: 502 });
     }
   }
 }

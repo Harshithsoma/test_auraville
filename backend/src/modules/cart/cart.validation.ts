@@ -1,21 +1,17 @@
 import { z } from "zod";
 
-const cartItemSchema = z.object({
-  productId: z.string().trim().min(1),
-  variantId: z.string().trim().min(1),
-  quantity: z.coerce.number().int().min(1)
-});
+import { boundedArray, cartItemSchema, cartLineLimit } from "../../utils/input-schema";
 
 const cartIdentitySchema = z.object({
-  productId: z.string().trim().min(1),
-  variantId: z.string().trim().min(1)
+  productId: z.string().trim().min(1).max(120),
+  variantId: z.string().trim().min(1).max(80)
 });
 
 export const cartPriceSchema = z.object({
   params: z.object({}).passthrough(),
   query: z.object({}).passthrough(),
   body: z.object({
-    items: z.array(cartItemSchema),
+    items: boundedArray(cartItemSchema, cartLineLimit),
     promoCode: z.string().trim().min(1).max(64).optional()
   })
 });
@@ -31,7 +27,7 @@ export const accountCartMergeSchema = z.object({
   query: z.object({}).passthrough(),
   body: z.object({
     mergeId: z.string().trim().min(8).max(128),
-    items: z.array(cartItemSchema)
+    items: boundedArray(cartItemSchema, cartLineLimit)
   })
 });
 

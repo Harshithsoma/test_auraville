@@ -4,6 +4,7 @@ import { issueGuestCheckoutToken } from "../payments/guest-checkout";
 import { prisma } from "../../prisma/prisma.service";
 import { FREE_SHIPPING_THRESHOLD, SHIPPING_FEE } from "../../utils/pricing";
 import type { AuthenticatedUser } from "../../middleware/auth.middleware";
+import { logFailure } from "../../utils/diagnostics";
 import { HttpError } from "../../utils/http-error";
 import {
   enrichCartItems,
@@ -255,15 +256,6 @@ export async function createCheckoutOrder(params: {
   const orderId = await createUniqueOrderId();
   const amountInPaise = total * 100;
 
-  if (env.NODE_ENV !== "test") {
-    // eslint-disable-next-line no-console
-    console.info("checkout.order.create.started", {
-      endpoint: "POST /checkout/orders",
-      cartTotal: total,
-      hasRazorpayKey: Boolean(env.RAZORPAY_KEY_ID?.trim())
-    });
-  }
-
   let razorpayOrder: Awaited<ReturnType<typeof createRazorpayOrder>>;
   try {
     razorpayOrder = await createRazorpayOrder({
@@ -274,24 +266,9 @@ export async function createCheckoutOrder(params: {
         orderId
       }
     });
-    if (env.NODE_ENV !== "test") {
-      // eslint-disable-next-line no-console
-      console.info("checkout.order.create.razorpay.success", {
-        endpoint: "POST /checkout/orders",
-        status: razorpayOrder.status
-      });
-    }
   } catch (error) {
     if (env.NODE_ENV !== "test") {
-      // eslint-disable-next-line no-console
-      console.error("checkout.order.create.razorpay.failure", {
-        endpoint: "POST /checkout/orders",
-        cartTotal: total,
-        hasRazorpayKey: Boolean(env.RAZORPAY_KEY_ID?.trim()),
-        errorCode: error instanceof HttpError ? error.errorCode : "UNKNOWN_ERROR",
-        statusCode: error instanceof HttpError ? error.statusCode : 500,
-        message: error instanceof Error ? error.message : "Unknown error"
-      });
+      logFailure("checkout_provider_failed", { status: error instanceof HttpError ? error.statusCode : 500 });
     }
 
     throw new HttpError(

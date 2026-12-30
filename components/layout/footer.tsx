@@ -54,10 +54,10 @@ export function Footer({
     brandBlurb?.trim() || "Palmyra sprout snacks bringing a forgotten ingredient back to everyday shelves.";
 
   return (
-    <footer className="mt-24 border-t border-[var(--line)] bg-white">
+    <footer className="mt-16 border-t border-[var(--line)] bg-[var(--surface)]">
       <div className="container-page hidden gap-10 py-12 md:grid md:grid-cols-[1.2fr_0.8fr_0.85fr_0.95fr]">
         <div>
-          <Link className="brand-mark focus-ring inline-block rounded-lg text-2xl font-bold" href="/">
+          <Link className="brand-mark focus-ring inline-block rounded-lg text-3xl font-bold" href="/">
             Auraville
           </Link>
           <p className="mt-4 max-w-md text-sm leading-6 text-[var(--muted)]">
@@ -100,7 +100,7 @@ export function Footer({
                 className="focus-ring inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--line)] transition hover:border-[var(--leaf)]"
                 href={link.href}
                 key={link.label}
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 target="_blank"
               >
                 <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24" fill="none">
@@ -171,7 +171,7 @@ export function Footer({
                   className="focus-ring inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--line)] bg-white transition hover:border-[var(--leaf)]"
                   href={link.href}
                   key={link.label}
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   target="_blank"
                 >
                   <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24" fill="none">

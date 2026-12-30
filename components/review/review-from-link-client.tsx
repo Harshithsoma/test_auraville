@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, commerceApi } from "@/services/api";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
@@ -25,58 +24,51 @@ const REVIEW_SUBJECT_MAX_LENGTH = 80;
 const REVIEW_BODY_MAX_LENGTH = 300;
 
 export function ReviewFromLinkClient() {
-  const params = useSearchParams();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [message, setMessage] = useState("Validating your review link...");
+  const [link, setLink] = useState<{ token: string | null; rating: number } | null>(null);
+  const captured = useRef(false);
+  useEffect(() => {
+    if (captured.current) return;
+    captured.current = true;
+    const url = new URL(window.location.href);
+    const fragment = new URLSearchParams(url.hash.slice(1));
+    const source = fragment.has("token") ? fragment : url.searchParams;
+    const value = { token: source.get("token"), rating: Number(source.get("rating")) };
+    url.hash = "";
+    url.searchParams.delete("token");
+    url.searchParams.delete("rating");
+    window.history.replaceState(window.history.state, "", url);
+    // The fragment exists only on the client, after hydration. Never persist it.
+    setLink(value);
+  }, []);
+  const token = link?.token ?? null;
+  const rating = link?.rating ?? 0;
+  const validLink = Boolean(token) && Number.isInteger(rating) && rating >= 1 && rating <= 5;
+  const [message, setMessage] = useState("");
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [productSlug, setProductSlug] = useState<string | null>(null);
-  const [linkToken, setLinkToken] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
+  const submitting = useRef(false);
 
-  useEffect(() => {
-    const token = params.get("token");
-    const ratingRaw = params.get("rating");
-    const rating = ratingRaw ? Number(ratingRaw) : NaN;
-
-    if (!token || !Number.isInteger(rating) || rating < 1 || rating > 5) {
-      setMessage("This review link is invalid or incomplete.");
-      return;
-    }
-
-    let isCancelled = false;
+  async function confirmRating() {
+    if (!validLink || !token || submitting.current) return;
+    submitting.current = true;
     setIsSubmitting(true);
-    setLinkToken(token);
-
-    void commerceApi.reviews
-      .verifiedFromLink<VerifyFromLinkResponse, { token: string; rating: number }>({
-        token,
-        rating
-      })
-      .then((response) => {
-        if (isCancelled) return;
-        setReviewId(response.data.reviewId);
-        setProductSlug(response.data.productSlug);
-        setMessage(response.data.message);
-      })
-      .catch((error) => {
-        if (isCancelled) return;
-        if (error instanceof ApiError) {
-          setMessage(error.message);
-          return;
-        }
-        setMessage("Unable to process this review link right now.");
-      })
-      .finally(() => {
-        if (!isCancelled) {
-          setIsSubmitting(false);
-        }
+    try {
+      const response = await commerceApi.reviews.verifiedFromLink<VerifyFromLinkResponse, { token: string; rating: number }>({
+        token, rating
       });
-
-    return () => {
-      isCancelled = true;
-    };
-  }, [params]);
+      setReviewId(response.data.reviewId);
+      setProductSlug(response.data.productSlug);
+      setMessage(response.data.message);
+    } catch (error) {
+      setMessage(error instanceof ApiError ? error.message : "Unable to process this review link right now.");
+    } finally {
+      submitting.current = false;
+      setIsSubmitting(false);
+    }
+  }
 
   async function submitOptionalText() {
     if (!reviewId) {
@@ -88,7 +80,7 @@ export function ReviewFromLinkClient() {
       return;
     }
 
-    if (!linkToken) {
+    if (!token) {
       setMessage("This review link is invalid.");
       return;
     }
@@ -99,7 +91,7 @@ export function ReviewFromLinkClient() {
         SaveTextResponse,
         { token: string; reviewId: string; subject?: string; body?: string }
       >({
-        token: linkToken,
+        token: token,
         reviewId,
         subject: subject.trim() || undefined,
         body: body.trim() || undefined
@@ -123,11 +115,17 @@ export function ReviewFromLinkClient() {
       <section className="mx-auto max-w-2xl rounded-2xl border border-[var(--line)] bg-white p-6 shadow-sm md:p-8">
         <h1 className="text-2xl font-semibold">Rate your delivered product</h1>
         <p className="mt-3 text-sm text-[var(--muted)]">
-          Your star rating is saved first. Optional written feedback can be added below.
+          Confirm the star rating from your email. You can add written feedback afterward.
         </p>
         <p className="mt-4 text-sm font-semibold text-[var(--leaf-deep)]" role="status" aria-live="polite">
-          {message}
+          {!link ? "Checking your review link..." : validLink ? message : "This review link is invalid or incomplete."}
         </p>
+
+        {validLink && !reviewId ? (
+          <Button className="mt-4" type="button" disabled={isSubmitting} onClick={() => void confirmRating()}>
+            {isSubmitting ? "Saving..." : `Confirm ${rating}-star rating`}
+          </Button>
+        ) : null}
 
         {reviewId ? (
           <div className="mt-6 space-y-4">

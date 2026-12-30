@@ -12,7 +12,7 @@ export function SectionHeader({ eyebrow, title, body }: SectionHeaderProps) {
           {eyebrow}
         </p>
       ) : null}
-      <h2 className="text-3xl font-semibold leading-tight text-[var(--foreground)] sm:text-4xl">
+      <h2 className="editorial-heading text-3xl font-medium leading-tight text-[var(--foreground)] sm:text-4xl">
         {title}
       </h2>
       {body ? <p className="mt-4 text-base leading-7 text-[var(--muted)]">{body}</p> : null}

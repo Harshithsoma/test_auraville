@@ -1,6 +1,9 @@
 import { CouponType, PrismaClient, ProductAvailability, Role } from "@prisma/client";
 
-const prisma = new PrismaClient();
+import { selectLocalDatabase, verifyLocalIdentity } from "../src/config/database-safety";
+
+const target = selectLocalDatabase();
+const prisma = new PrismaClient({ datasourceUrl: target.url });
 
 type SeedVariant = {
   frontendVariantId: string;
@@ -438,6 +441,7 @@ async function seedAdminUser() {
 }
 
 async function main() {
+  await verifyLocalIdentity(prisma, target);
   const categoryRecords = await seedCategories();
   await seedProducts(categoryRecords);
   await seedCoupons();
@@ -450,7 +454,8 @@ main()
     await prisma.$disconnect();
   })
   .catch(async (error: unknown) => {
-    console.error("Prisma seed failed", error);
+    console.error(error instanceof Error && error.message.startsWith("Database safety:")
+      ? error.message : "Prisma seed failed on the selected local database.");
     await prisma.$disconnect();
     process.exit(1);
   });

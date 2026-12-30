@@ -1,7 +1,7 @@
 "use client";
 
 import { LoadingPanel } from "@/components/ui/loading-panel";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, commerceApi } from "@/services/api";
 import { SessionRetry } from "@/components/auth/session-retry";
 import { useAuthStore } from "@/stores/auth-store";
@@ -101,14 +101,14 @@ function toForm(address: UserAddress): AddressFormState {
   };
 }
 
-function validateForm(form: AddressFormState): string | null {
-  if (form.fullName.trim().length < 2) return "Full name is required.";
-  if (!/^(?:\+91|91)?[6-9]\d{9}$/.test(form.phone.trim())) return "Enter a valid Indian mobile number.";
-  if (form.addressLine1.trim().length < 3) return "Address line 1 is required.";
-  if (form.city.trim().length < 2) return "City is required.";
-  if (form.state.trim().length < 2) return "State is required.";
-  if (!/^[1-9]\d{5}$/.test(form.pincode.trim())) return "Enter a valid 6-digit Indian pincode.";
-  if (form.country.trim().length < 2) return "Country is required.";
+function validateForm(form: AddressFormState): { field: keyof AddressFormState; message: string } | null {
+  if (form.fullName.trim().length < 2) return { field: "fullName", message: "Full name is required." };
+  if (!/^(?:\+91|91)?[6-9]\d{9}$/.test(form.phone.trim())) return { field: "phone", message: "Enter a valid Indian mobile number." };
+  if (form.addressLine1.trim().length < 3) return { field: "addressLine1", message: "Address line 1 is required." };
+  if (form.city.trim().length < 2) return { field: "city", message: "City is required." };
+  if (form.state.trim().length < 2) return { field: "state", message: "State is required." };
+  if (!/^[1-9]\d{5}$/.test(form.pincode.trim())) return { field: "pincode", message: "Enter a valid 6-digit Indian pincode." };
+  if (form.country.trim().length < 2) return { field: "country", message: "Country is required." };
   return null;
 }
 
@@ -153,6 +153,7 @@ function SavedAddressesContent() {
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [form, setForm] = useState<AddressFormState>(defaultForm);
   const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   async function loadAddresses() {
@@ -195,7 +196,8 @@ function SavedAddressesContent() {
 
     const validationError = validateForm(form);
     if (validationError) {
-      setError(validationError);
+      setError(validationError.message);
+      formRef.current?.querySelector<HTMLElement>(`[name="${validationError.field}"]`)?.focus();
       return;
     }
 
@@ -322,7 +324,7 @@ function SavedAddressesContent() {
       </div>
 
       {error ? (
-        <p className="rounded-lg border border-[#e7c9c6] bg-[#fff7f7] px-3 py-2 text-sm font-semibold text-[var(--coral)]">
+        <p role="alert" className="rounded-lg border border-[#e7c9c6] bg-[#fff7f7] px-3 py-2 text-sm font-semibold text-[var(--coral)]">
           {error}
         </p>
       ) : null}
@@ -405,15 +407,19 @@ function SavedAddressesContent() {
           )}
         </div>
 
-        <form className="rounded-lg border border-[var(--line)] bg-white p-6" onSubmit={handleSubmit}>
+        <form ref={formRef} className="rounded-lg border border-[var(--line)] bg-white p-6" onSubmit={handleSubmit}>
           <h2 className="text-xl font-semibold">{formTitle}</h2>
           <div className="mt-4 space-y-3">
             <Input
+              aria-label="Full name"
+              name="fullName"
               placeholder="Full name"
               value={form.fullName}
               onChange={(event) => setForm((current) => ({ ...current, fullName: event.target.value }))}
             />
             <Input
+              aria-label="Phone"
+              name="phone"
               placeholder="Phone"
               value={form.phone}
               inputMode="tel"
@@ -422,26 +428,36 @@ function SavedAddressesContent() {
             />
             <Textarea
               className="min-h-20"
+              aria-label="Address line 1"
+              name="addressLine1"
               placeholder="Address line 1"
               value={form.addressLine1}
               onChange={(event) => setForm((current) => ({ ...current, addressLine1: event.target.value }))}
             />
             <Input
+              aria-label="Address line 2 (optional)"
+              name="addressLine2"
               placeholder="Address line 2 (optional)"
               value={form.addressLine2}
               onChange={(event) => setForm((current) => ({ ...current, addressLine2: event.target.value }))}
             />
             <Input
+              aria-label="Landmark (optional)"
+              name="landmark"
               placeholder="Landmark (optional)"
               value={form.landmark}
               onChange={(event) => setForm((current) => ({ ...current, landmark: event.target.value }))}
             />
             <Input
+              aria-label="City"
+              name="city"
               placeholder="City"
               value={form.city}
               onChange={(event) => setForm((current) => ({ ...current, city: event.target.value }))}
             />
             <Select
+              aria-label="State"
+              name="state"
               value={form.state}
               onChange={(event) => setForm((current) => ({ ...current, state: event.target.value }))}
             >
@@ -456,6 +472,8 @@ function SavedAddressesContent() {
               ))}
             </Select>
             <Input
+              aria-label="Pincode"
+              name="pincode"
               placeholder="Pincode"
               value={form.pincode}
               inputMode="numeric"
@@ -463,6 +481,8 @@ function SavedAddressesContent() {
               onChange={(event) => setForm((current) => ({ ...current, pincode: event.target.value }))}
             />
             <Input
+              aria-label="Country"
+              name="country"
               placeholder="Country"
               value={form.country}
               onChange={(event) => setForm((current) => ({ ...current, country: event.target.value }))}

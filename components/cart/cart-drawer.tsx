@@ -42,9 +42,11 @@ export function CartDrawer() {
   const clearPromoCode = useCartStore((state) => state.clearPromoCode);
   const consumeCartNotice = useCartStore((state) => state.consumeCartNotice);
   const pushCartNotice = useCartStore((state) => state.pushCartNotice);
-  const { summary, enrichedItems, pricingError, isPricingLoading, isPricingPending, isBackendPricing, shippingProgress, canCheckout, accountCartReady, cartSyncError, isAccountCartSyncing, syncPricing } = useCartPricing();
+  const { summary, hasQuote, enrichedItems, pricingError, isPricingLoading, isPricingPending, isBackendPricing, shippingProgress, canCheckout, accountCartReady, cartSyncError, isAccountCartSyncing, syncPricing } = useCartPricing();
 
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
   const drawerHistoryActiveRef = useRef(false);
   const isHistoryCleanupRef = useRef(false);
   const skipHistoryBackOnCloseRef = useRef(false);
@@ -100,8 +102,6 @@ export function CartDrawer() {
       }
     } else if (wasDrawerOpenRef.current && !isDrawerOpen) {
       skipHistoryBackOnCloseRef.current = false;
-      drawerHistoryActiveRef.current = false;
-      isHistoryCleanupRef.current = false;
     }
 
     wasDrawerOpenRef.current = isDrawerOpen;
@@ -154,15 +154,25 @@ export function CartDrawer() {
     if (!hasMounted) return;
     if (typeof window === "undefined") return;
 
+    function restoreFocusAfterHistory() {
+      const target = restoreFocusRef.current;
+      // Let the browser finish restoring any same-page fragment first.
+      requestAnimationFrame(() => {
+        if (!isDrawerOpenRef.current && target?.isConnected) target.focus({ preventScroll: true });
+      });
+    }
+
     function onPopState() {
       if (isHistoryCleanupRef.current) {
         isHistoryCleanupRef.current = false;
+        restoreFocusAfterHistory();
         return;
       }
 
       if (isDrawerOpenRef.current && drawerHistoryActiveRef.current) {
         drawerHistoryActiveRef.current = false;
         closeDrawer();
+        restoreFocusAfterHistory();
       }
     }
 
@@ -175,39 +185,39 @@ export function CartDrawer() {
   useEffect(() => {
     if (!hasMounted || !isDrawerOpen) return;
 
-    function onEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") closeDrawerWithHistory();
-    }
-
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    restoreFocusRef.current = trigger;
+    dialog.showModal();
+    const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", onEscape);
 
     return () => {
-      document.body.style.overflow = "";
-      window.removeEventListener("keydown", onEscape);
+      dialog.close();
+      document.body.style.overflow = previousOverflow;
+      if (!skipHistoryBackOnCloseRef.current && trigger?.isConnected) {
+        trigger.focus({ preventScroll: true });
+      }
     };
-  }, [closeDrawerWithHistory, hasMounted, isDrawerOpen]);
+  }, [hasMounted, isDrawerOpen]);
 
   if (!hasMounted) return null;
 
   return (
-    <div
-      className={`pointer-events-none fixed inset-0 z-[130] transition ${isDrawerOpen ? "visible" : "invisible"}`}
-      aria-hidden={!isDrawerOpen}
+    <dialog
+      ref={dialogRef}
+      aria-label="Cart drawer"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-transparent backdrop:bg-black/35"
+      onCancel={(event) => {
+        event.preventDefault();
+        closeDrawerWithHistory();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) closeDrawerWithHistory();
+      }}
     >
-      <button
-        aria-label="Close cart drawer"
-        className={`absolute inset-0 bg-black/35 transition ${isDrawerOpen ? "pointer-events-auto opacity-100" : "opacity-0"}`}
-        type="button"
-        onClick={closeDrawerWithHistory}
-      />
-
-      <aside
-        aria-label="Cart drawer"
-        className={`absolute right-0 top-0 flex h-dvh w-full max-w-[430px] flex-col border-l border-[var(--line)] bg-white shadow-2xl transition-transform duration-300 ease-out ${
-          isDrawerOpen ? "pointer-events-auto translate-x-0" : "translate-x-full"
-        }`}
-      >
+      <div className="ml-auto flex h-full w-full max-w-[430px] flex-col overflow-y-auto border-l border-[var(--line)] bg-white shadow-2xl">
         <div className="relative border-b border-[var(--line)]">
           <div className="flex items-center justify-between px-4 py-4 sm:px-5">
             <p className="text-sm font-bold uppercase tracking-wide">Your Cart ({count})</p>
@@ -238,20 +248,20 @@ export function CartDrawer() {
         <div className="border-b border-[var(--line)] px-4 py-2.5 sm:px-5">
           <div className="flex items-center justify-between gap-4 text-xs font-semibold">
             <p className="text-[var(--leaf-deep)]">
-              {summary.remainingForFreeShipping === 0
+              {!hasQuote ? "Shipping is not confirmed yet" : summary.remainingForFreeShipping === 0
                 ? "Free shipping unlocked"
                 : `Add ${formatPrice(summary.remainingForFreeShipping)} more for free shipping`}
             </p>
-            {summary.remainingForFreeShipping === 0 ? (
+            {hasQuote && summary.remainingForFreeShipping === 0 ? (
               <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[var(--leaf)] text-white">✓</span>
             ) : null}
           </div>
           <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--line)]">
-            <div className="h-full rounded-full bg-[var(--leaf)] transition-all duration-500" style={{ width: `${shippingProgress}%` }} />
+            <div className="h-full rounded-full bg-[var(--leaf)] motion-safe:transition-[width] motion-safe:duration-500" style={{ width: `${shippingProgress}%` }} />
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 py-3 sm:px-5">
+        <div className="min-h-24 flex-1 overflow-y-auto px-4 py-3 sm:px-5">
           {!authReady || !accountCartReady ? (
             <SessionRetry><div role="status" className="p-4 text-sm">{cartSyncError ?? "Loading cart..."}{cartSyncError ? <button type="button" className="ml-2 underline" onClick={() => void retryCart()}>Retry cart</button> : null}</div></SessionRetry>
           ) : drawerItems.length === 0 ? (
@@ -269,11 +279,11 @@ export function CartDrawer() {
           ) : (
             <div className="space-y-3">
               {drawerItems.map((item) => {
-                const isItemRefreshing = isPricingPending && !item.hasPricingSnapshot;
+                const isItemRefreshing = !item.hasPricingSnapshot;
                 const discountPercent = isItemRefreshing ? 0 : getDiscountPercent(item.compareAtUnitPrice, item.unitPrice);
                 return (
                 <article className="rounded-lg border border-[var(--line)] bg-white p-3" key={`${item.productId}-${item.variantId}`}>
-                  <div className="grid grid-cols-[74px_1fr] gap-3 sm:grid-cols-[78px_1fr]">
+                  <div className="grid grid-cols-[74px_minmax(0,1fr)] gap-3 sm:grid-cols-[78px_minmax(0,1fr)]">
                     <Link
                       className="focus-ring relative aspect-square overflow-hidden rounded-md bg-[var(--mint)]"
                       href={`/product/${item.slug}`}
@@ -287,9 +297,9 @@ export function CartDrawer() {
                     </Link>
 
                     <div className="min-w-0">
-                      <div className="flex items-start justify-between gap-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
                         <Link
-                          className="focus-ring line-clamp-2 rounded text-sm font-semibold leading-5"
+                          className="focus-ring min-w-0 break-words rounded text-sm font-semibold leading-5"
                           href={`/product/${item.slug}`}
                           onClick={closeDrawerForNavigation}
                         >
@@ -402,6 +412,7 @@ export function CartDrawer() {
                 quantity: item.quantity
               }))}
               promoCode={promoCode}
+              isQuoteConfirmed={isBackendPricing}
               isPricingLoading={isPricingLoading}
               pricingError={pricingError}
               onApplyPromoCode={applyPromoCode}
@@ -417,13 +428,13 @@ export function CartDrawer() {
             type="button"
             onClick={() => setIsSummaryOpen((current) => !current)}
           >
-            <span>Estimated total</span>
+            <span>{isBackendPricing ? "Total" : hasQuote ? "Previous total" : "Total pending"}</span>
             <span className="flex items-center gap-2">
-              {formatPrice(summary.total)}
+              {hasQuote ? formatPrice(summary.total) : "—"}
               <span className={`text-base transition ${isSummaryOpen ? "rotate-180" : ""}`}>⌃</span>
             </span>
           </button>
-          {isSummaryOpen ? (
+          {isSummaryOpen && hasQuote ? (
             <div className="space-y-1.5 rounded-lg border border-[var(--line)] bg-[#f8fbf9] px-3 py-2.5 text-xs">
               <div className="flex justify-between">
                 <span className="text-[var(--muted)]">Original total</span>
@@ -446,7 +457,7 @@ export function CartDrawer() {
                 <span className="font-semibold">{summary.shipping === 0 ? "Free" : formatPrice(summary.shipping)}</span>
               </div>
               <div className="flex justify-between border-t border-[var(--line)] pt-2 text-sm font-semibold">
-                <span>Final total</span>
+                <span>{isBackendPricing ? "Total" : "Previous total"}</span>
                 <span>{formatPrice(summary.total)}</span>
               </div>
               {summary.totalSavings > 0 ? <p className="text-[var(--leaf)]">You saved {formatPrice(summary.totalSavings)}</p> : null}
@@ -489,7 +500,7 @@ export function CartDrawer() {
             </p>
           ) : null}
         </div>
-      </aside>
-    </div>
+      </div>
+    </dialog>
   );
 }

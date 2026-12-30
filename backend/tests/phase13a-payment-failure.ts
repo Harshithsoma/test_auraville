@@ -1,4 +1,6 @@
+import { fixtureAccessToken } from "./fixture-access-token";
 import assert from "node:assert/strict";
+import { confirmTestDatabase } from "./local-test-database";
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import test, { type TestContext } from "node:test";
@@ -6,9 +8,9 @@ import type { OrderFulfillmentStage, OrderStatus, PaymentStatus, Prisma } from "
 
 async function main(t: TestContext) {
   assert.equal(process.env.RUN_PHASE13A_DB_TESTS, "1");
+  await confirmTestDatabase(["auraville_phase13a_lab"]);
   assert.equal(process.env.NODE_ENV, "test");
   const target = new URL(process.env.DATABASE_URL ?? "");
-  assert.equal(target.host, "127.0.0.1:55432");
   assert.equal(target.pathname, "/auraville_phase13a_lab");
   assert.equal(process.env.RAZORPAY_API_BASE_URL, "http://127.0.0.1:8091");
 
@@ -56,7 +58,6 @@ async function main(t: TestContext) {
     }
   }) });
   const { createApp } = require("../src/app") as typeof import("../src/app");
-  const { signAccessToken } = require("../src/utils/jwt") as typeof import("../src/utils/jwt");
   const server = createApp().listen(0, "127.0.0.1");
   await once(server, "listening");
   const addr = server.address();
@@ -137,10 +138,10 @@ async function main(t: TestContext) {
     assert.equal(result.processed, true);
     assert.equal(result.idempotent, idempotent);
   };
-  const withAuth = (user: typeof owner) => ({ Authorization: "Bearer " + signAccessToken({ sub:user.id, role:user.role, email:user.email! }) });
+  const withAuth = async (user: typeof owner) => ({ Authorization: "Bearer " + await fixtureAccessToken(db, user) });
   async function details(f: Fixture, status: PaymentStatus, orderStatus: OrderStatus, method: string | null) {
     for(const [route, user] of [["/orders/",owner],["/admin/orders/",admin]] as const) {
-      const r = await fetch(web + route + f.id,{headers:withAuth(user)});
+      const r = await fetch(web + route + f.id,{headers:await withAuth(user)});
       assert.equal(r.status,200);
       const body = await r.text();
       assert.ok(!body.includes(marker) && !body.includes('"rawPayload"') && !body.includes('"razorpaySignature"'));
@@ -238,24 +239,25 @@ async function main(t: TestContext) {
         const mismatch=await fixture("inconsistent");
         await db.payment.update({where:{orderId:mismatch.id},data:{razorpayOrderId:mismatch.razor+"-mismatch"}});
         const mismatchBefore=await snapshot(mismatch);
-        for(const [result,status] of [
-          [await event(f,"failure",{sig:"bad"}),400],
-          [await event(f,"failure",{provider:f.razor+"-unknown"}),404],
-          [await event(f,"failure",{note:paid.id}),400],
-          [await event(f,"failure",{entityOrder:paid.razor}),400],
-          [await event(f,"failure",{payment:paid.winner}),400],
-          [await event(f,"failure",{missingAttempt:true}),400],
-          [await event(mismatch,"failure"),400]
+        for(const [result,status,logged] of [
+          [await event(f,"failure",{sig:"bad"}),400,false],
+          [await event(f,"failure",{provider:f.razor+"-unknown"}),404,true],
+          [await event(f,"failure",{note:paid.id}),400,true],
+          [await event(f,"failure",{entityOrder:paid.razor}),400,false],
+          [await event(f,"failure",{payment:paid.winner}),400,true],
+          [await event(f,"failure",{missingAttempt:true}),400,false],
+          [await event(mismatch,"failure"),400,true]
         ] as const) {
           assert.equal(result.status,status);
-          assert.equal(result.logged,false);
+          assert.equal(result.logged,logged);
+          assert.equal(result.processed,false);
         }
         assert.deepEqual(await snapshot(f),before);
         assert.deepEqual(await snapshot(paid),otherBefore);
         assert.deepEqual(await snapshot(mismatch),mismatchBefore);
         assert.equal((await fetch(web+"/orders/"+paid.id)).status,401);
-        assert.equal((await fetch(web+"/orders/"+paid.id,{headers:withAuth(other)})).status,404);
-        assert.equal((await fetch(web+"/admin/orders/"+paid.id,{headers:withAuth(owner)})).status,403);
+        assert.equal((await fetch(web+"/orders/"+paid.id,{headers:await withAuth(other)})).status,404);
+        assert.equal((await fetch(web+"/admin/orders/"+paid.id,{headers:await withAuth(owner)})).status,403);
       });
       for (const path of ["failure","capture"] as const) await t.test("concurrent " + path + " reads first",async () => {
         const f=await fixture("race-"+path);

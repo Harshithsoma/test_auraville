@@ -7,7 +7,7 @@ export function formatPrice(value: number, currency = "INR") {
 }
 
 export function Price({ value, currency }: { value: number; currency?: string }) {
-  return <span>{formatPrice(value, currency)}</span>;
+  return <span className="numeric">{formatPrice(value, currency)}</span>;
 }
 
 function getSavingsPercent(value: number, compareAtPrice?: number) {
@@ -32,15 +32,15 @@ export function PriceWithCompare({
   const hasComparePrice = Boolean(compareAtPrice && compareAtPrice > value);
 
   return (
-    <div className={`flex flex-wrap items-center gap-2 ${className}`.trim()}>
+    <div className={`numeric flex flex-wrap items-baseline gap-2 ${className}`.trim()}>
       <span className="font-bold">{formatPrice(value, currency)}</span>
       {hasComparePrice ? (
-        <span className="text-[0.9em] font-medium text-[#9ba59f] line-through">
+        <span className="text-[0.9em] font-medium text-[var(--muted)] line-through">
           {formatPrice(compareAtPrice!, currency)}
         </span>
       ) : null}
       {showSavingsPill && savings > 0 ? (
-        <span className="rounded-full bg-[#e8f8ef] px-2.5 py-0.5 text-[0.82em] font-semibold text-[#2f9e74]">
+        <span className="rounded bg-[var(--mint)] px-2.5 py-0.5 text-[0.82em] font-semibold text-[var(--success-ink)]">
           Save {savings}%
         </span>
       ) : null}

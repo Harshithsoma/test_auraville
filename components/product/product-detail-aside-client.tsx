@@ -57,12 +57,12 @@ export function ProductDetailAsideClient({ product }: { product: Product }) {
 
   return (
     <section className="lg:sticky lg:top-24 lg:h-fit" aria-labelledby="product-title">
-      <div className="space-y-3 lg:space-y-0 lg:rounded-2xl lg:border lg:border-[var(--line)] lg:bg-white lg:p-6 lg:shadow-[0_22px_65px_rgb(23_33_28_/_8%)]">
+      <div className="space-y-3 lg:space-y-0 lg:border-l lg:border-[var(--line)] lg:pl-6">
         <div className="px-1 py-0.5 lg:p-0">
           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--coral)] lg:text-xs">
             {product.category}
           </p>
-          <h1 id="product-title" className="mt-1 text-2xl font-semibold leading-8 lg:mt-2 lg:text-4xl lg:leading-tight">
+          <h1 id="product-title" className="editorial-heading mt-1 break-words text-3xl leading-tight lg:mt-2 lg:text-4xl">
             {product.name}
           </h1>
           <p className="mt-1 text-sm leading-5 text-[var(--ink-soft)] lg:mt-3 lg:text-lg lg:leading-7">

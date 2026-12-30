@@ -157,7 +157,7 @@ export function AdminUploadsClient() {
 
         <div className="mt-5 grid gap-3 md:grid-cols-[1fr_auto]">
           <Input
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
             type="file"
             onChange={(event) => {
               const file = event.target.files?.[0] ?? null;
@@ -174,6 +174,7 @@ export function AdminUploadsClient() {
 
       <div className="rounded-lg border border-[var(--line)] bg-white p-5 md:p-7">
         <h2 className="text-2xl font-semibold">Delete by Public ID</h2>
+        <p className="mt-2 text-sm text-[var(--muted)]">Only newly managed uploads can be deleted here. Older files need an ownership check.</p>
         <p className="mt-2 text-sm text-[var(--muted)]">Use this if you need to remove an image from Cloudinary.</p>
         <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto]">
           <Input

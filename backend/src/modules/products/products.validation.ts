@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { boundedInteger } from "../../utils/input-schema";
 
 const booleanFromQuery = z
   .union([z.boolean(), z.enum(["true", "false"])])
@@ -13,10 +14,10 @@ export const listProductsSchema = z.object({
   body: z.object({}).passthrough(),
   params: z.object({}).passthrough(),
   query: z.object({
-    page: z.coerce.number().int().min(1).default(1),
+    page: boundedInteger(1, 10_000).default(1),
     limit: z.coerce.number().int().min(1).max(100).default(12),
-    category: z.string().trim().min(1).optional(),
-    search: z.string().trim().min(1).optional(),
+    category: z.string().trim().min(1).max(180).optional(),
+    search: z.string().trim().min(1).max(160).optional(),
     minPrice: priceBound.optional(),
     maxPrice: priceBound.optional(),
     featured: booleanFromQuery.optional(),
@@ -34,7 +35,7 @@ export const getProductBySlugSchema = z.object({
   body: z.object({}).passthrough(),
   query: z.object({}).passthrough(),
   params: z.object({
-    slug: z.string().trim().min(1)
+    slug: z.string().trim().min(1).max(180)
   })
 });
 

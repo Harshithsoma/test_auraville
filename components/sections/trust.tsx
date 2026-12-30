@@ -27,7 +27,7 @@ export function TrustSection() {
       <div className="grid gap-8 lg:grid-cols-[0.8fr_1.2fr]">
         <div>
           <p className="text-sm font-semibold uppercase text-[var(--coral)]">Why Auraville</p>
-          <h2 id="auraville-trust" className="mt-4 text-3xl font-semibold leading-tight sm:text-4xl">
+          <h2 id="auraville-trust" className="editorial-heading mt-4 text-3xl leading-tight sm:text-4xl">
             A forgotten ingredient, rebuilt for today’s snack shelf.
           </h2>
         </div>

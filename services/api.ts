@@ -1,7 +1,5 @@
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL;
-const CSRF_COOKIE_NAME = process.env.NEXT_PUBLIC_CSRF_COOKIE_NAME ?? "auraville_csrf_token";
 const CSRF_STORAGE_KEY = "auraville_csrf_token";
-const FALLBACK_CSRF_COOKIE_NAMES = ["auraville_csrf_token", "csrf_token", "XSRF-TOKEN"];
 
 type NextFetchOptions = {
   revalidate?: number;
@@ -86,85 +84,41 @@ function withSessionLock<T>(run: () => Promise<T>): Promise<T> {
   return task;
 }
 
-function readStorageCsrfToken(): string | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-
+function removeLegacyCsrfStorage(): void {
   try {
-    const value = window.localStorage.getItem(CSRF_STORAGE_KEY);
-    return value && value.trim().length > 0 ? value : null;
+    if (typeof window !== "undefined") window.localStorage.removeItem(CSRF_STORAGE_KEY);
   } catch {
-    return null;
+    // Storage restrictions do not affect the cookie bootstrap.
   }
-}
-
-function writeStorageCsrfToken(token: string | null): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  try {
-    if (token && token.trim().length > 0) {
-      window.localStorage.setItem(CSRF_STORAGE_KEY, token);
-    } else {
-      window.localStorage.removeItem(CSRF_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-function resolveCsrfTokenFromCookies(): string | null {
-  const cookieNames = [CSRF_COOKIE_NAME, ...FALLBACK_CSRF_COOKIE_NAMES].filter(Boolean);
-  for (const cookieName of cookieNames) {
-    const value = readCookieValue(cookieName);
-    if (value && value.trim().length > 0) {
-      return value.trim();
-    }
-  }
-  return null;
-}
-
-function getCsrfTokenForRequest(): string | null {
-  const fromCookie = resolveCsrfTokenFromCookies();
-  if (fromCookie) {
-    csrfToken = fromCookie;
-    writeStorageCsrfToken(fromCookie);
-    return fromCookie;
-  }
-
-  const fromStorage = readStorageCsrfToken();
-  if (fromStorage) {
-    csrfToken = fromStorage;
-    return fromStorage;
-  }
-
-  if (csrfToken && csrfToken.trim().length > 0) {
-    return csrfToken;
-  }
-
-  return null;
 }
 
 function syncCsrfTokenFromResponse(response: Response): void {
-  const fromHeader = response.headers.get("x-csrf-token") ?? response.headers.get("X-CSRF-Token");
-  if (fromHeader && fromHeader.trim().length > 0) {
-    csrfToken = fromHeader.trim();
-    writeStorageCsrfToken(csrfToken);
-    return;
-  }
-
-  const fromCookie = resolveCsrfTokenFromCookies();
-  if (fromCookie) {
-    csrfToken = fromCookie;
-    writeStorageCsrfToken(fromCookie);
-  }
+  const token = response.headers.get("x-csrf-token");
+  if (token && /^[0-9a-f]{48}$/.test(token)) csrfToken = token;
 }
 
 export function clearCsrfToken(): void {
   csrfToken = null;
-  writeStorageCsrfToken(null);
+  removeLegacyCsrfStorage();
+}
+
+function usesCsrf(path: string): boolean {
+  return path === "/auth/refresh" || path === "/auth/logout";
+}
+
+async function bootstrapCsrf(epoch: number, signal?: AbortSignal) {
+  if (typeof window === "undefined") return;
+  removeLegacyCsrfStorage();
+  // The API's host-only cookie is not readable by the storefront on another origin.
+  // Read its current value under the cross-tab refresh lock before rotating the session.
+  const response = await fetch(withBaseUrl("/auth/csrf"), {
+    credentials: "include", cache: "no-store", redirect: "error",
+    signal: signal ?? AbortSignal.timeout(12_000)
+  });
+  assertAuthContext(epoch);
+  csrfToken = null;
+  if (!response.ok) throw toApiError(response, await parseResponseBody(response));
+  syncCsrfTokenFromResponse(response);
 }
 
 export function getAccessToken(): string | null {
@@ -176,7 +130,10 @@ function withBaseUrl(path: string): string {
     throw new Error("NEXT_PUBLIC_API_BASE_URL is not configured");
   }
 
-  return path.startsWith("http") ? path : `${API_BASE_URL}${path}`;
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) {
+    throw new Error("API requests require a relative API path");
+  }
+  return `${API_BASE_URL.replace(/\/+$/, "")}${path}`;
 }
 
 function toJsonBody(body: unknown): string | undefined {
@@ -189,26 +146,6 @@ function toJsonBody(body: unknown): string | undefined {
   }
 
   return JSON.stringify(body);
-}
-
-function readCookieValue(name: string): string | null {
-  if (typeof document === "undefined") {
-    return null;
-  }
-
-  const prefix = `${encodeURIComponent(name)}=`;
-  const parts = document.cookie.split("; ");
-  for (const part of parts) {
-    if (part.startsWith(prefix)) {
-      return decodeURIComponent(part.slice(prefix.length));
-    }
-  }
-
-  return null;
-}
-
-function isMutatingMethod(method: string): boolean {
-  return method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
 }
 
 function hasJsonContentType(headers: Headers): boolean {
@@ -251,7 +188,7 @@ function buildHeaders(params: {
   body: unknown;
   headers?: HeadersInit;
   authToken?: string;
-  method: string;
+  path: string;
 }): Headers {
   const headers = new Headers(params.headers);
   const token = params.authToken ?? accessToken;
@@ -264,19 +201,14 @@ function buildHeaders(params: {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  if (isMutatingMethod(params.method) && !headers.has("X-CSRF-Token")) {
-    const token = getCsrfTokenForRequest();
-    if (token) {
-      headers.set("X-CSRF-Token", token);
-    }
-  }
+  if (usesCsrf(params.path) && csrfToken && !headers.has("X-CSRF-Token")) headers.set("X-CSRF-Token", csrfToken);
 
   return headers;
 }
 
 function isDefinitiveAuthFailure(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 401 ||
-    (error.status === 403 && error.code === "CSRF_INVALID" && sessionUserId === null && !getCsrfTokenForRequest()));
+    (error.status === 403 && error.code === "CSRF_INVALID" && sessionUserId === null && !csrfToken));
 }
 
 async function refreshSession<TResponse>(interactive = false): Promise<TResponse> {
@@ -320,6 +252,11 @@ function headersHasAuthorization(headers?: HeadersInit): boolean {
   return new Headers(headers).has("Authorization");
 }
 
+function isPrivateApiPath(path: string): boolean {
+  return /^\/(?:auth|account|admin|orders|cart|checkout|payments)(?:[/?]|$)/.test(path) ||
+    /^\/reviews\/verified(?:[/?]|$)/.test(path);
+}
+
 export async function request<TResponse, TBody = undefined>(
   path: string,
   options: ApiRequestOptions<TBody> = {}
@@ -332,17 +269,19 @@ export async function request<TResponse, TBody = undefined>(
       return request<TResponse, TBody>(path, { ...options, sessionChange: false });
     });
   }
-  const isDev = process.env.NODE_ENV !== "production";
-  const shouldDebug = isDev && path.startsWith("/admin");
+
+  if (usesCsrf(path)) await bootstrapCsrf(epoch, rest.signal ?? undefined);
+  assertAuthContext(epoch);
 
   const makeRequest = async (): Promise<Response> => {
     const payloadBody = body instanceof FormData ? body : toJsonBody(body);
-    const method = (rest.method ?? "GET").toUpperCase();
 
     return fetch(withBaseUrl(path), {
       ...rest,
       credentials: "include",
-      headers: buildHeaders({ body, headers, authToken, method }),
+      ...(isPrivateApiPath(path) ? { cache: "no-store" } : {}),
+      redirect: "error",
+      headers: buildHeaders({ body, headers, authToken, path }),
       body: payloadBody
     });
   };
@@ -366,24 +305,7 @@ export async function request<TResponse, TBody = undefined>(
   const payload = await parseResponseBody(response);
   assertAuthContext(epoch);
 
-  if (!response.ok) {
-    if (shouldDebug) {
-      console.debug("[admin-api] request failed", {
-        path,
-        method: rest.method ?? "GET",
-        status: response.status
-      });
-    }
-    throw toApiError(response, payload);
-  }
-
-  if (shouldDebug) {
-    console.debug("[admin-api] request success", {
-      path,
-      method: rest.method ?? "GET",
-      status: response.status
-    });
-  }
+  if (!response.ok) throw toApiError(response, payload);
 
   return payload as TResponse;
 }
@@ -476,19 +398,6 @@ export const commerceApi = {
       })
   },
   auth: {
-    sendOtp: <TResponse, TBody>(payload: TBody) =>
-      request<TResponse, TBody>("/auth/otp/send", {
-        method: "POST",
-        body: payload,
-        retryOn401: false
-      }),
-    verifyOtp: <TResponse, TBody>(payload: TBody) =>
-      request<TResponse, TBody>("/auth/otp/verify", {
-        method: "POST",
-        sessionChange: true,
-        body: payload,
-        retryOn401: false
-      }),
     signupOtpSend: <TResponse, TBody>(payload: TBody) =>
       request<TResponse, TBody>("/auth/signup/otp/send", {
         method: "POST",

@@ -11,7 +11,7 @@ const addressBodySchema = z.object({
   city: z.string().trim().min(2, "City is required").max(120),
   state: z.string().trim().min(2, "State is required").max(120),
   pincode: z.string().trim().regex(/^[1-9]\d{5}$/, "Enter a valid 6-digit Indian pincode"),
-  country: z.string().trim().min(2).max(120).default("India"),
+  country: z.string().trim().min(2).max(120),
   landmark: z.string().trim().max(255).optional(),
   isDefault: z.boolean().optional()
 });
@@ -29,7 +29,7 @@ export const listAccountAddressesSchema = z.object({
 export const createAccountAddressSchema = z.object({
   params: z.object({}).passthrough(),
   query: z.object({}).passthrough(),
-  body: addressBodySchema
+  body: addressBodySchema.extend({ country: addressBodySchema.shape.country.default("India") })
 });
 
 export const patchAccountAddressSchema = z.object({
@@ -57,9 +57,9 @@ export const updateAccountPasswordSchema = z.object({
   query: z.object({}).passthrough(),
   body: z
     .object({
-      currentPassword: z.string().min(1),
-      newPassword: z.string().min(5, "Password must be at least 5 characters"),
-      confirmPassword: z.string().min(1)
+      currentPassword: z.string().min(1).max(1024),
+      newPassword: z.string().min(15, "Password must be at least 15 characters").max(128),
+      confirmPassword: z.string().min(1).max(128)
     })
     .refine((value) => value.newPassword === value.confirmPassword, {
       message: "Passwords do not match",

@@ -1,6 +1,6 @@
 export function LoadingPanel({ label, rows = 3 }: { label: string; rows?: number }) {
   return (
-    <div className="rounded-xl border border-[var(--line)] bg-white p-5 sm:p-6" role="status">
+    <div className="panel-surface p-5 sm:p-6" role="status">
       <p className="text-sm text-[var(--muted)]">{label}</p>
       <div aria-hidden="true" className="mt-4 divide-y divide-[var(--line)]">
         {Array.from({ length: rows }, (_, index) => (

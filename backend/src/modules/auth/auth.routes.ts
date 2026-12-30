@@ -1,5 +1,4 @@
 import { Router } from "express";
-import { env } from "../../config/env";
 import { requireAuth } from "../../middleware/auth.middleware";
 import { requireCsrfToken } from "../../middleware/csrf.middleware";
 import {
@@ -7,8 +6,6 @@ import {
   loginOtpSendRateLimiter,
   loginOtpVerifyRateLimiter,
   logoutRateLimiter,
-  otpSendRateLimiter,
-  otpVerifyRateLimiter,
   passwordLoginRateLimiter,
   refreshRateLimiter,
   signupOtpSendRateLimiter,
@@ -25,10 +22,9 @@ import {
   meController,
   refreshController,
   requireRefreshCookie,
-  sendOtpController,
+  sessionCsrfController,
   signupOtpSendController,
   signupOtpVerifyController,
-  verifyOtpController
 } from "./auth.controller";
 import {
   forgotPasswordResetSchema,
@@ -39,24 +35,12 @@ import {
   logoutSchema,
   meSchema,
   refreshSchema,
-  sendOtpSchema,
   signupOtpSendSchema,
   signupOtpVerifySchema,
-  verifyOtpSchema
 } from "./auth.validation";
 
 export const authRouter = Router();
 authRouter.use("/auth", authRateLimiter);
-
-if (env.NODE_ENV !== "production") {
-  authRouter.post("/auth/otp/send", otpSendRateLimiter, validateRequest(sendOtpSchema), sendOtpController);
-  authRouter.post(
-    "/auth/otp/verify",
-    otpVerifyRateLimiter,
-    validateRequest(verifyOtpSchema),
-    verifyOtpController
-  );
-}
 
 authRouter.post(
   "/auth/signup/otp/send",
@@ -100,6 +84,8 @@ authRouter.post(
   validateRequest(forgotPasswordResetSchema),
   forgotPasswordResetController
 );
+
+authRouter.get("/auth/csrf", refreshRateLimiter, requireRefreshCookie, sessionCsrfController);
 
 authRouter.post(
   "/auth/refresh",

@@ -18,10 +18,8 @@ import {
   loginWithPassword,
   logoutSession,
   refreshSession,
-  sendOtp,
   signupOtpSend,
   signupOtpVerify,
-  verifyOtp
 } from "./auth.service";
 import type {
   ForgotPasswordResetValidatedInput,
@@ -31,10 +29,8 @@ import type {
   LoginPasswordValidatedInput,
   LogoutValidatedInput,
   RefreshValidatedInput,
-  SendOtpValidatedInput,
   SignupOtpSendValidatedInput,
   SignupOtpVerifyValidatedInput,
-  VerifyOtpValidatedInput
 } from "./auth.validation";
 
 function setCsrfForSessionResponse(params: {
@@ -51,38 +47,6 @@ function readCookieHeader(value: string | string[] | undefined): string {
   if (Array.isArray(value)) return value.join("; ");
   return value;
 }
-
-export const sendOtpController: RequestHandler = async (req, res, next) => {
-  try {
-    const { body } = req as unknown as SendOtpValidatedInput;
-    await sendOtp(body.email);
-
-    res.status(200).json({
-      data: {
-        ok: true,
-        message: "If the email is valid, an OTP has been sent"
-      }
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-export const verifyOtpController: RequestHandler = async (req, res, next) => {
-  try {
-    const { body } = req as unknown as VerifyOtpValidatedInput;
-    const result = await verifyOtp(body);
-
-    setRefreshCookie(res, result.refreshToken, result.refreshExpiresAt);
-    setCsrfForSessionResponse({ response: res, expiresAt: result.refreshExpiresAt });
-
-    res.status(200).json({
-      data: result.data
-    });
-  } catch (error) {
-    next(error);
-  }
-};
 
 export const signupOtpSendController: RequestHandler = async (req, res, next) => {
   try {
@@ -187,6 +151,19 @@ export const requireRefreshCookie: RequestHandler = (req, _res, next) => {
   next();
 };
 
+export const sessionCsrfController: RequestHandler = (req, res, next) => {
+  const candidates = getCookieCandidates({
+    cookieHeader: readCookieHeader(req.headers.cookie),
+    cookieName: env.CSRF_COOKIE_NAME,
+    parsedCookieValue: req.cookies?.[env.CSRF_COOKIE_NAME] as string | undefined
+  });
+  const token = candidates.find(value => /^[0-9a-f]{48}$/.test(value));
+  if (!token) return next(new HttpError(403, "Forbidden", undefined, "CSRF_INVALID"));
+  // No rotation or session mutation: this only restores the double-submit value in memory.
+  res.setHeader("X-CSRF-Token", token);
+  res.status(204).end();
+};
+
 export const refreshController: RequestHandler = async (req, res, next) => {
   try {
     const _validated = req as unknown as RefreshValidatedInput;
@@ -210,6 +187,7 @@ export const refreshController: RequestHandler = async (req, res, next) => {
         result = await refreshSession(refreshToken);
         break;
       } catch (error) {
+        if (!(error instanceof HttpError) || error.statusCode !== 401) throw error;
         lastError = error;
       }
     }
@@ -243,7 +221,7 @@ export const logoutController: RequestHandler = async (req, res, next) => {
     });
 
     if (refreshTokenCandidates.length > 0) {
-      await Promise.allSettled(refreshTokenCandidates.map((refreshToken) => logoutSession(refreshToken)));
+      for (const token of refreshTokenCandidates) await logoutSession(token);
     } else {
       await logoutSession(undefined);
     }

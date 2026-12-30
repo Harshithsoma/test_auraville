@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { createPortal } from "react-dom";
 import { marketSpotlight } from "@/lib/promotions";
@@ -20,6 +20,8 @@ type MobileMenuProps = {
 
 export function MobileMenu({ categories }: MobileMenuProps) {
   const pathname = usePathname();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [currentHash, setCurrentHash] = useState("");
   const shopActive = pathname.startsWith("/products") || pathname.startsWith("/product/");
@@ -43,18 +45,17 @@ export function MobileMenu({ categories }: MobileMenuProps) {
   useEffect(() => {
     if (!isOpen) return;
 
-    function handleEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        close();
-      }
-    }
-
+    const dialog = dialogRef.current;
+    const trigger = triggerRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", handleEscape);
 
     return () => {
-      document.body.style.overflow = "";
-      window.removeEventListener("keydown", handleEscape);
+      dialog.close();
+      document.body.style.overflow = previousOverflow;
+      trigger?.focus();
     };
   }, [isOpen]);
 
@@ -88,7 +89,9 @@ export function MobileMenu({ categories }: MobileMenuProps) {
   return (
     <div className="lg:hidden">
       <button
-        aria-controls="mobile-navigation-drawer"
+        ref={triggerRef}
+        aria-haspopup="dialog"
+        aria-controls={isOpen ? "mobile-navigation-drawer" : undefined}
         aria-expanded={isOpen}
         aria-label="Open menu"
         className="focus-ring inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--line)] bg-white transition active:scale-95"
@@ -104,17 +107,20 @@ export function MobileMenu({ categories }: MobileMenuProps) {
 
       {typeof document !== "undefined" && isOpen
         ? createPortal(
-            <div className="fixed inset-0 z-[120]">
-          <button
-            aria-label="Close menu"
-            className="absolute inset-0 z-0 bg-black/35"
-            type="button"
-            onClick={close}
-          />
-          <aside
-            className="absolute left-0 top-0 z-10 flex h-dvh w-[88vw] max-w-sm animate-[slideIn_.22s_ease-out] flex-col overflow-y-auto border-r border-[var(--line)] bg-white p-5 shadow-2xl"
+          <dialog
+            ref={dialogRef}
             id="mobile-navigation-drawer"
+            aria-label="Menu"
+            className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-transparent backdrop:bg-black/35"
+            onCancel={(event) => {
+              event.preventDefault();
+              close();
+            }}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) close();
+            }}
           >
+          <div className="flex h-full w-[88vw] max-w-sm flex-col overflow-y-auto border-r border-[var(--line)] bg-white p-5 shadow-2xl motion-safe:animate-[slideIn_.22s_ease-out]">
             <div className="flex items-center justify-between gap-4">
               <p className="text-2xl font-bold">Menu</p>
               <button
@@ -171,8 +177,8 @@ export function MobileMenu({ categories }: MobileMenuProps) {
                 </div>
               </div>
             </nav>
-          </aside>
-            </div>,
+          </div>
+          </dialog>,
             document.body
           )
         : null}

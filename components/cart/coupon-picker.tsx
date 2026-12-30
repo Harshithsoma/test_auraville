@@ -6,6 +6,7 @@ import { ApiError, commerceApi } from "@/services/api";
 type CouponPickerProps = {
   items: Array<{ productId: string; variantId: string; quantity: number }>;
   promoCode: string | null;
+  isQuoteConfirmed: boolean;
   isPricingLoading: boolean;
   pricingError: string | null;
   onApplyPromoCode: (code: string) => Promise<{ ok: boolean; message: string }>;
@@ -49,6 +50,7 @@ function formatCouponIneligibilityReason(reason: string | null): string | null {
 export function CouponPicker({
   items,
   promoCode,
+  isQuoteConfirmed,
   isPricingLoading,
   pricingError,
   onApplyPromoCode,
@@ -227,8 +229,8 @@ export function CouponPicker({
       </div>
 
       {hasAppliedCoupon ? (
-        <div className="mt-2 flex items-center justify-between rounded-lg border border-[var(--line)] bg-[var(--mint)] px-3 py-2">
-          <p className="text-sm font-semibold">{promoCode} · Coupon Applied</p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--mint)] px-3 py-2">
+          <p className="min-w-0 break-all text-sm font-semibold">{promoCode} · {isQuoteConfirmed ? "Applied" : "Not yet confirmed"}</p>
           <button
             className="focus-ring rounded text-xs font-semibold text-[var(--coral)]"
             type="button"
@@ -393,7 +395,7 @@ export function CouponPicker({
                         }}
                       >
                         {sameAsApplied
-                          ? "Applied"
+                          ? (isQuoteConfirmed ? "Applied" : "Not yet confirmed")
                           : isApplying
                             ? "Applying..."
                             : "Apply"}

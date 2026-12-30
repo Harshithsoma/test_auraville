@@ -20,6 +20,7 @@ export function Header() {
   const [categories, setCategories] = useState<string[]>(fallbackCategories);
   const [currentHash, setCurrentHash] = useState("");
   const closeTimerRef = useRef<number | null>(null);
+  const shopTriggerRef = useRef<HTMLButtonElement>(null);
   const shopContainerRef = useRef<HTMLDivElement>(null);
 
   const shopActive = pathname.startsWith("/products") || pathname.startsWith("/product/");
@@ -65,6 +66,10 @@ export function Header() {
 
     function handleEscape(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        if (shopContainerRef.current?.contains(document.activeElement) &&
+            shopTriggerRef.current?.getAttribute("aria-expanded") === "true") {
+          shopTriggerRef.current.focus();
+        }
         setIsShopOpen(false);
       }
     }
@@ -126,7 +131,7 @@ export function Header() {
   }
 
   return (
-    <header className="sticky top-0 z-50 border-b border-[var(--line)] bg-[rgba(251,255,252,0.9)] backdrop-blur">
+    <header className="sticky top-0 z-50 border-b border-[var(--line)] bg-[var(--surface)]">
       <div className="container-page flex h-20 items-center justify-between gap-2 sm:gap-4">
         <div className="flex items-center gap-2 sm:gap-3">
           <MobileMenu categories={categories} />
@@ -150,6 +155,7 @@ export function Header() {
             onMouseLeave={scheduleClose}
           >
             <button
+              ref={shopTriggerRef}
               aria-expanded={isShopOpen}
               aria-haspopup="menu"
               className={`focus-ring relative inline-flex items-center gap-1 rounded-lg px-1 py-1 text-sm font-medium transition after:absolute after:bottom-0 after:left-0 after:h-0.5 after:w-full after:origin-left after:rounded-full after:bg-[var(--leaf)] after:transition-transform ${

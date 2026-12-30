@@ -1,9 +1,13 @@
 import { fileURLToPath } from "node:url";
+import { browserHeaders, privateCacheControl } from "./lib/browser-security";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   turbopack: { root: fileURLToPath(new URL(".", import.meta.url)) },
+  productionBrowserSourceMaps: false,
   images: {
+    maximumRedirects: 0,
+    dangerouslyAllowLocalIP: false,
     remotePatterns: [
       {
         protocol: "https",
@@ -12,7 +16,7 @@ const nextConfig: NextConfig = {
       {
         protocol: "https",
         hostname: "res.cloudinary.com",
-        pathname: "/**"
+        pathname: "/*/image/upload/**"
       }
     ]
   },
@@ -28,6 +32,14 @@ const nextConfig: NextConfig = {
     ];
 
     return [
+      { source: "/:path*", headers: browserHeaders(process.env.NODE_ENV === "production", process.env.NEXT_PUBLIC_API_BASE_URL) },
+      {
+        source: "/:section(auth|account|admin|orders|cart|checkout|order-success|review)/:path*",
+        headers: [
+          { key: "Cache-Control", value: privateCacheControl },
+          { key: "Referrer-Policy", value: "no-referrer" }
+        ]
+      },
       {
         source: "/hero/:path*",
         headers: publicAssetHeaders

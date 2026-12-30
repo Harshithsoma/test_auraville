@@ -1,5 +1,6 @@
 "use client";
 
+import { clearReceipt } from "@/lib/checkout-receipt";
 import { create } from "zustand";
 import {
   beginAuthContext,
@@ -48,11 +49,13 @@ function signalSession(action: "login" | "logout") {
 }
 
 function showGuest() {
+  clearReceipt(false);
   useCartStore.getState().switchToGuestCart();
   useAuthStore.setState({ user: null, hasHydrated: true, isHydrating: false, sessionError: null });
 }
 
 function publishUser({ user, accessToken }: AuthResponse["data"]) {
+  clearReceipt(false, user.id);
   beginAuthContext(user.id, accessToken);
   // Enter a new cart scope synchronously; its network work is independent of identity readiness.
   void useCartStore.getState().activateAccountCart(user.id);
@@ -95,6 +98,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     return promise;
   },
   logout: async () => {
+    clearReceipt(true);
     beginAuthContext(null, null);
     showGuest();
     signalSession("logout");
@@ -125,6 +129,7 @@ export function observeSessionChanges(): () => void {
   const onStorage = (event: StorageEvent) => {
     if (event.key !== SESSION_SIGNAL_KEY || !event.newValue) return;
     beginAuthContext(null, null);
+    clearReceipt(true);
     showGuest();
     if (event.newValue.startsWith("login:")) void useAuthStore.getState().hydrateSession();
   };

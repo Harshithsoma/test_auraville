@@ -224,7 +224,7 @@ function OrderDetailsContent({ orderId }: { orderId: string }) {
     return (
       <div className="container-page py-10">
         <section className="rounded-xl border border-[var(--line)] bg-white p-8 text-center">
-          <h1 className="text-2xl font-semibold">Login to view this order.</h1>
+          <h1 className="editorial-heading text-2xl font-semibold">Login to view this order.</h1>
           <p className="mt-3 text-[var(--muted)]">Order details are available only to the account that placed the order.</p>
           <Button className="mt-6" href={`/auth?next=${nextPath}`}>Login</Button>
         </section>
@@ -236,7 +236,7 @@ function OrderDetailsContent({ orderId }: { orderId: string }) {
     return (
       <div className="container-page py-10">
         <section className="rounded-xl border border-[var(--line)] bg-white p-8 text-center">
-          <h1 className="text-2xl font-semibold">Order details unavailable.</h1>
+          <h1 className="editorial-heading text-2xl font-semibold">Order details unavailable.</h1>
           <p className="mt-3 text-[var(--muted)]">{errorMessage ?? "This order could not be found."}</p>
           <Button className="mt-6" href="/orders" variant="secondary">Back to My Orders</Button>
         </section>
@@ -267,7 +267,7 @@ function OrderDetailsContent({ orderId }: { orderId: string }) {
         <header className="flex flex-col gap-4 border-b border-[var(--line)] pb-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--coral)]">Order details</p>
-            <h1 className="mt-2 break-words text-2xl font-semibold leading-tight sm:text-3xl">Order {order.id}</h1>
+            <h1 className="editorial-heading mt-2 break-words text-2xl font-semibold leading-tight sm:text-3xl">Order {order.id}</h1>
             <p className="mt-2 text-sm text-[var(--muted)]">{formatOrderDate(order.createdAt)}</p>
           </div>
           <span className={`w-fit rounded-lg border px-3 py-1.5 text-sm font-semibold ${orderStatusTone(order)}`}>

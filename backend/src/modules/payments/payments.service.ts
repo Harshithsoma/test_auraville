@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "crypto";
+import { createHmac, timingSafeEqual } from "crypto";
 import { Prisma } from "@prisma/client";
 import { env } from "../../config/env";
 import { fetchRazorpayPayment } from "../../config/razorpay";
@@ -8,6 +8,8 @@ import { invalidateProductsListCache } from "../products/products.service";
 import { prisma } from "../../prisma/prisma.service";
 import { HttpError } from "../../utils/http-error";
 import { captureMethodMetadata, getCapturedMethod, getCaptureMethod } from "./payment-method";
+import { ingestWebhook, processWebhook, recoverWebhooks, type VerifiedWebhook, type WebhookDelivery } from "./webhook-ledger";
+import { hasRefundNotice, isRefundNotice, type RazorpayWebhookPayload } from "./webhook-evidence";
 import type {
   PaymentVerifyRequest,
   PaymentVerifyResponse,
@@ -52,31 +54,6 @@ function requireCapturedPayment(value: unknown, payment: { razorpayOrderId: stri
   }
 }
 
-type RazorpayWebhookPayload = {
-  event?: string;
-  created_at?: number;
-  payload?: {
-    payment?: {
-      entity?: {
-        id?: string;
-        order_id?: string;
-        notes?: {
-          orderId?: string;
-        };
-        error_description?: string | null;
-      };
-    };
-    order?: {
-      entity?: {
-        id?: string;
-        notes?: {
-          orderId?: string;
-        };
-      };
-    };
-  };
-};
-
 function buildHexHmacSha256(payload: string, secret: string): string {
   return createHmac("sha256", secret).update(payload).digest("hex");
 }
@@ -105,39 +82,6 @@ function ensureValidPaymentSignature(input: {
   }
 }
 
-function ensureValidWebhookSignature(rawBody: Buffer, providedSignature: string | undefined): void {
-  if (!providedSignature) {
-    throw new HttpError(400, "Missing webhook signature", undefined, "INVALID_WEBHOOK_SIGNATURE");
-  }
-
-  const expectedSignature = buildHexHmacSha256(rawBody.toString("utf8"), env.RAZORPAY_WEBHOOK_SECRET);
-
-  if (!signaturesMatch(expectedSignature, providedSignature)) {
-    throw new HttpError(400, "Invalid webhook signature", undefined, "INVALID_WEBHOOK_SIGNATURE");
-  }
-}
-
-function extractWebhookEventId(params: {
-  headerEventId?: string;
-  rawBody: Buffer;
-  payload: RazorpayWebhookPayload;
-}): string {
-  if (params.headerEventId && params.headerEventId.trim().length > 0) {
-    return params.headerEventId.trim();
-  }
-
-  const paymentId = params.payload.payload?.payment?.entity?.id;
-  const eventType = params.payload.event ?? "unknown";
-  const createdAt = params.payload.created_at ?? 0;
-
-  if (paymentId) {
-    return `fallback:${eventType}:${paymentId}:${createdAt}`;
-  }
-
-  const bodyHash = createHash("sha256").update(params.rawBody).digest("hex");
-  return `fallback:${eventType}:${bodyHash}`;
-}
-
 async function reconcilePurchasedAccountCart(tx: Prisma.TransactionClient, order: {
   userId: string | null;
   createdAt: Date;
@@ -154,276 +98,253 @@ async function reconcilePurchasedAccountCart(tx: Prisma.TransactionClient, order
   });
 }
 
-async function confirmOrderPayment(
+async function confirmOrderPaymentInTransaction(
+  tx: Prisma.TransactionClient,
   params: ConfirmOrderPaymentParams
 ): Promise<ConfirmOrderPaymentResult> {
-  const result = await prisma.$transaction<ConfirmOrderPaymentResult>(
-    async (tx) => {
-      const order = params.orderId
-        ? await tx.order.findUnique({
-            where: { id: params.orderId },
-            include: {
-              payment: true,
-              items: {
-                select: {
-                  id: true,
-                  variantDbId: true,
-                  productId: true,
-                  variantId: true,
-                  quantity: true
-                }
-              }
-            }
-          })
-        : await tx.order.findUnique({
-            where: { razorpayOrderId: params.razorpayOrderId },
-            include: {
-              payment: true,
-              items: {
-                select: {
-                  id: true,
-                  variantDbId: true,
-                  productId: true,
-                  variantId: true,
-                  quantity: true
-                }
-              }
-            }
-          });
-
-      if (!order || (params.browser && (order.userId !== null
-        ? order.userId !== params.browser.userId
-        : !matchesGuestCheckoutToken(params.browser.guestCheckoutToken, order.id, order.razorpayOrderId ?? "")))) {
-        throw new HttpError(404, "Order not found", undefined, "ORDER_NOT_FOUND");
-      }
-
-      if (!order.payment) {
-        throw new HttpError(400, "Payment not initialized for order", undefined, "PAYMENT_NOT_FOUND");
-      }
-
-      if (order.razorpayOrderId !== params.razorpayOrderId) {
-        throw new HttpError(
-          400,
-          "Razorpay order mismatch",
-          {
-            orderId: order.id,
-            expectedRazorpayOrderId: order.razorpayOrderId,
-            receivedRazorpayOrderId: params.razorpayOrderId
-          },
-          "PAYMENT_MISMATCH"
-        );
-      }
-
-      if (order.payment.razorpayOrderId !== params.razorpayOrderId) {
-        throw new HttpError(
-          400,
-          "Razorpay payment mismatch",
-          {
-            orderId: order.id,
-            expectedRazorpayOrderId: order.payment.razorpayOrderId,
-            receivedRazorpayOrderId: params.razorpayOrderId
-          },
-          "PAYMENT_MISMATCH"
-        );
-      }
-
-      const payment = order.payment;
-      const webhookReplay = !params.browser && (payment.status === "paid" || payment.status === "refunded");
-      if (webhookReplay && !payment.razorpayPaymentId) {
-        // Old rows without a recorded winner may not be reconciled or rewritten.
-        return { orderId: order.id, status: null };
-      }
-      if (payment.amount !== order.total * 100 || payment.currency !== "INR") {
-        throw new HttpError(409, "Stored payment does not match this order", undefined, "PAYMENT_STATE_CONFLICT");
-      }
-
-      if (payment.razorpayPaymentId && payment.razorpayPaymentId !== params.razorpayPaymentId) {
-        throw new HttpError(409, "A different payment is already recorded for this order", undefined, "PAYMENT_ATTEMPT_CONFLICT");
-      }
-
-      if (payment.status === "paid" || payment.status === "refunded") {
-        if (params.browser && (payment.status !== "paid" || !payment.razorpayPaymentId ||
-          !payment.razorpaySignature || !paidOrderStatus(order.status))) {
-          throw new HttpError(409, "Payment cannot be reconciled with the current order state", undefined, "PAYMENT_STATE_CONFLICT");
-        }
-
-        if (params.browser) {
-          const persisted = payment.rawPayload as RazorpayWebhookPayload & { captureConfirmed?: boolean } | null;
-          const signedCapture = persisted && (persisted.event === "payment.captured" || persisted.event === "order.paid")
-            ? persisted.payload?.payment?.entity : undefined;
-          if (signedCapture) {
-            requireCapturedPayment(signedCapture, payment, params.razorpayPaymentId);
-          } else if (persisted?.captureConfirmed !== true) {
-            if (params.captureEvidence === undefined) return { orderId: order.id, status: null, needsCaptureEvidence: true };
-            requireCapturedPayment(params.captureEvidence, payment, params.razorpayPaymentId);
-          }
-          await reconcilePurchasedAccountCart(tx, order);
-        }
-
-        const method = getCaptureMethod(params.rawPayload, params.razorpayOrderId, params.razorpayPaymentId);
-        if (method && !getCapturedMethod(payment)) {
-          requireCapturedPayment(params.captureEvidence, payment, params.razorpayPaymentId);
-          await tx.payment.update({
-            where: { id: payment.id },
-            data: { rawPayload: captureMethodMetadata(payment.rawPayload, params.razorpayPaymentId, method) }
-          });
-        }
-        return { orderId: order.id, status: paidOrderStatus(order.status) ? order.status : null, cartReconciled: Boolean(params.browser && order.userId) };
-      }
-
-      if ((order.status !== "pending" && order.status !== "payment_failed") ||
-        order.fulfillmentStage !== "order_placed" || payment.razorpayPaymentId) {
-        throw new HttpError(409, "Order is not eligible for payment confirmation", undefined, "PAYMENT_STATE_CONFLICT");
-      }
-
-      const otherPayment = await tx.payment.findUnique({ where: { razorpayPaymentId: params.razorpayPaymentId }, select: { id: true } });
-      if (otherPayment && otherPayment.id !== payment.id) {
-        throw new HttpError(409, "Payment is associated with another order", undefined, "PAYMENT_ATTEMPT_CONFLICT");
-      }
-      if (params.browser && params.captureEvidence === undefined) {
-        return { orderId: order.id, status: null, needsCaptureEvidence: true };
-      }
-      requireCapturedPayment(params.captureEvidence, payment, params.razorpayPaymentId);
-
-      await recordCouponUsageForPaidOrder({
-        tx,
-        order
-      });
-
-      for (const item of order.items) {
-        const updated = await tx.productVariant.updateMany({
-          where: {
-            id: item.variantDbId,
-            stock: {
-              gte: item.quantity
-            }
-          },
-          data: {
-            stock: {
-              decrement: item.quantity
+  const order = params.orderId
+    ? await tx.order.findUnique({
+        where: { id: params.orderId },
+        include: {
+          payment: true,
+          items: {
+            select: {
+              id: true,
+              variantDbId: true,
+              productId: true,
+              variantId: true,
+              quantity: true
             }
           }
-        });
-
-        if (updated.count !== 1) {
-          throw new HttpError(
-            409,
-            "Insufficient stock during payment verification",
-            {
-              orderId: order.id,
-              orderItemId: item.id,
-              variantId: item.variantId,
-              requestedQuantity: item.quantity
-            },
-            "INSUFFICIENT_STOCK"
-          );
         }
-      }
-
-      const paymentUpdateData: Prisma.PaymentUpdateInput = {
-        status: "paid",
-        razorpayPaymentId: params.razorpayPaymentId,
-        razorpaySignature: params.razorpaySignature
-      };
-
-      if (params.rawPayload !== undefined) {
-        paymentUpdateData.rawPayload = params.browser ? { source: "verify", captureConfirmed: true } : params.rawPayload as Prisma.InputJsonValue;
-      }
-
-      await tx.payment.update({
-        where: { id: order.payment.id },
-        data: paymentUpdateData
+      })
+    : await tx.order.findUnique({
+        where: { razorpayOrderId: params.razorpayOrderId },
+        include: {
+          payment: true,
+          items: {
+            select: {
+              id: true,
+              variantDbId: true,
+              productId: true,
+              variantId: true,
+              quantity: true
+            }
+          }
+        }
       });
 
-      await tx.order.update({
-        where: { id: order.id },
-        data: { status: "confirmed" }
-      });
+  if (!order || (params.browser && (order.userId !== null
+    ? order.userId !== params.browser.userId
+    : !matchesGuestCheckoutToken(params.browser.guestCheckoutToken, order.id, order.razorpayOrderId ?? "")))) {
+    throw new HttpError(404, "Order not found", undefined, "ORDER_NOT_FOUND");
+  }
 
-      if (params.browser) await reconcilePurchasedAccountCart(tx, order);
+  if (!order.payment) {
+    throw new HttpError(400, "Payment not initialized for order", undefined, "PAYMENT_NOT_FOUND");
+  }
 
-      return {
-        orderId: order.id,
-        status: "confirmed",
-        stockChanged: order.items.length > 0,
-        cartReconciled: Boolean(params.browser && order.userId)
-      };
-    },
-    {
-      isolationLevel: "Serializable"
+  if (order.razorpayOrderId !== params.razorpayOrderId) {
+    throw new HttpError(
+      400,
+      "Razorpay order mismatch",
+      undefined,
+      "PAYMENT_MISMATCH"
+    );
+  }
+
+  if (order.payment.razorpayOrderId !== params.razorpayOrderId) {
+    throw new HttpError(
+      400,
+      "Razorpay payment mismatch",
+      undefined,
+      "PAYMENT_MISMATCH"
+    );
+  }
+
+  const payment = order.payment;
+  const webhookReplay = !params.browser && (payment.status === "paid" || payment.status === "refunded");
+  if (webhookReplay && !payment.razorpayPaymentId) {
+    // Old rows without a recorded winner may not be reconciled or rewritten.
+    throw new HttpError(409, "No winning payment is recorded", undefined, "PAYMENT_STATE_CONFLICT");
+  }
+  if (payment.amount !== order.total * 100 || payment.currency !== "INR") {
+    throw new HttpError(409, "Stored payment does not match this order", undefined, "PAYMENT_STATE_CONFLICT");
+  }
+
+  if (!params.browser) requireCapturedPayment(params.captureEvidence, payment, params.razorpayPaymentId);
+  if (payment.razorpayPaymentId && payment.razorpayPaymentId !== params.razorpayPaymentId) {
+    throw new HttpError(409, "A different payment is already recorded for this order", undefined, "PAYMENT_ATTEMPT_CONFLICT");
+  }
+
+  if (payment.status === "paid" || payment.status === "refunded") {
+    if (params.browser && (payment.status !== "paid" || !payment.razorpayPaymentId ||
+      !payment.razorpaySignature || !paidOrderStatus(order.status))) {
+      throw new HttpError(409, "Payment cannot be reconciled with the current order state", undefined, "PAYMENT_STATE_CONFLICT");
     }
-  );
+
+    if (params.browser) {
+      const persisted = payment.rawPayload as RazorpayWebhookPayload & { captureConfirmed?: boolean } | null;
+      const signedCapture = persisted && (persisted.event === "payment.captured" || persisted.event === "order.paid")
+        ? persisted.payload?.payment?.entity : undefined;
+      if (signedCapture) {
+        requireCapturedPayment(signedCapture, payment, params.razorpayPaymentId);
+      } else if (persisted?.captureConfirmed !== true) {
+        if (params.captureEvidence === undefined) return { orderId: order.id, status: null, needsCaptureEvidence: true };
+        requireCapturedPayment(params.captureEvidence, payment, params.razorpayPaymentId);
+      }
+      await reconcilePurchasedAccountCart(tx, order);
+    }
+
+    const method = getCaptureMethod(params.rawPayload, params.razorpayOrderId, params.razorpayPaymentId);
+    if (method && !getCapturedMethod(payment)) {
+      requireCapturedPayment(params.captureEvidence, payment, params.razorpayPaymentId);
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: { rawPayload: captureMethodMetadata(payment.rawPayload, params.razorpayPaymentId, method) }
+      });
+    }
+    return { orderId: order.id, status: paidOrderStatus(order.status) ? order.status : null, cartReconciled: Boolean(params.browser && order.userId) };
+  }
+
+  if ((order.status !== "pending" && order.status !== "payment_failed") ||
+    order.fulfillmentStage !== "order_placed" || payment.razorpayPaymentId) {
+    throw new HttpError(409, "Order is not eligible for payment confirmation", undefined, "PAYMENT_STATE_CONFLICT");
+  }
+
+  const otherPayment = await tx.payment.findUnique({ where: { razorpayPaymentId: params.razorpayPaymentId }, select: { id: true } });
+  if (otherPayment && otherPayment.id !== payment.id) {
+    throw new HttpError(409, "Payment is associated with another order", undefined, "PAYMENT_ATTEMPT_CONFLICT");
+  }
+  if (params.browser && params.captureEvidence === undefined) {
+    return { orderId: order.id, status: null, needsCaptureEvidence: true };
+  }
+  if (params.browser) requireCapturedPayment(params.captureEvidence, payment, params.razorpayPaymentId);
+  if (await hasRefundNotice(tx, params.razorpayPaymentId)) {
+    throw new HttpError(409, "Payment requires refund reconciliation", undefined, "PAYMENT_REFUND_REVIEW");
+  }
+
+  await recordCouponUsageForPaidOrder({
+    tx,
+    order
+  });
+
+  for (const item of order.items) {
+    const updated = await tx.productVariant.updateMany({
+      where: {
+        id: item.variantDbId,
+        stock: {
+          gte: item.quantity
+        }
+      },
+      data: {
+        stock: {
+          decrement: item.quantity
+        }
+      }
+    });
+
+    if (updated.count !== 1) {
+      throw new HttpError(
+        409,
+        "Insufficient stock during payment verification",
+        undefined,
+        "INSUFFICIENT_STOCK"
+      );
+    }
+  }
+
+  const paymentUpdateData: Prisma.PaymentUpdateInput = {
+    status: "paid",
+    razorpayPaymentId: params.razorpayPaymentId,
+    razorpaySignature: params.razorpaySignature
+  };
+
+  if (params.rawPayload !== undefined) {
+    paymentUpdateData.rawPayload = params.browser ? { source: "verify", captureConfirmed: true } : params.rawPayload as Prisma.InputJsonValue;
+  }
+
+  await tx.payment.update({
+    where: { id: order.payment.id },
+    data: paymentUpdateData
+  });
+
+  await tx.order.update({
+    where: { id: order.id },
+    data: { status: "confirmed" }
+  });
+
+  if (params.browser) await reconcilePurchasedAccountCart(tx, order);
+
+  return {
+    orderId: order.id,
+    status: "confirmed",
+    stockChanged: order.items.length > 0,
+    cartReconciled: Boolean(params.browser && order.userId)
+  };
+}
+
+async function confirmOrderPayment(params: ConfirmOrderPaymentParams): Promise<ConfirmOrderPaymentResult> {
+  const result = await prisma.$transaction(tx => confirmOrderPaymentInTransaction(tx, params), {
+    isolationLevel: "Serializable"
+  });
   if (result.stockChanged) invalidateProductsListCache();
   return result;
 }
 
-async function markPaymentFailedFromWebhook(params: {
+async function markPaymentFailedInTransaction(tx: Prisma.TransactionClient, params: {
   razorpayOrderId: string;
   razorpayPaymentId: string;
   rawPayload: RazorpayWebhookPayload;
 }): Promise<void> {
-  await prisma.$transaction(
-    async (tx) => {
-      const order = await tx.order.findUnique({
-        where: { razorpayOrderId: params.razorpayOrderId },
-        include: {
-          payment: {
-            select: { id: true, status: true, razorpayOrderId: true, razorpayPaymentId: true }
-          }
-        }
-      });
-
-      if (!order?.payment) {
-        throw new HttpError(404, "Order not found", undefined, "ORDER_NOT_FOUND");
+  const order = await tx.order.findUnique({
+    where: { razorpayOrderId: params.razorpayOrderId },
+    include: {
+      payment: {
+        select: { id: true, status: true, razorpayOrderId: true, razorpayPaymentId: true }
       }
+    }
+  });
 
-      const { payment } = order;
-      const orderHint = params.rawPayload.payload?.order?.entity?.notes?.orderId;
-      const attemptHint = params.rawPayload.payload?.payment?.entity?.notes?.orderId;
-      if (
-        payment.razorpayOrderId !== params.razorpayOrderId ||
-        [orderHint, attemptHint].some(hint => typeof hint === "string" && hint.trim() && hint.trim() !== order.id)
-      ) {
-        throw new HttpError(400, "Razorpay order/payment mismatch", undefined, "PAYMENT_MISMATCH");
-      }
+  if (!order?.payment) {
+    throw new HttpError(404, "Order not found", undefined, "ORDER_NOT_FOUND");
+  }
 
-      const recordedAttempt = await tx.payment.findUnique({
-        where: { razorpayPaymentId: params.razorpayPaymentId },
-        select: { id: true }
-      });
-      if (recordedAttempt && recordedAttempt.id !== payment.id) {
-        throw new HttpError(400, "Razorpay order/payment mismatch", undefined, "PAYMENT_MISMATCH");
-      }
+  const { payment } = order;
+  const orderHint = params.rawPayload.payload?.order?.entity?.notes?.orderId;
+  const attemptHint = params.rawPayload.payload?.payment?.entity?.notes?.orderId;
+  if (
+    payment.razorpayOrderId !== params.razorpayOrderId ||
+    [orderHint, attemptHint].some(hint => typeof hint === "string" && hint.trim() && hint.trim() !== order.id)
+  ) {
+    throw new HttpError(400, "Razorpay order/payment mismatch", undefined, "PAYMENT_MISMATCH");
+  }
 
-      // Only an unpaid, unfulfilled order can be failed by an individual attempt.
-      if (
-        (payment.status !== "created" && payment.status !== "failed") ||
-        payment.razorpayPaymentId !== null ||
-        (order.status !== "pending" && order.status !== "payment_failed") ||
-        order.fulfillmentStage !== "order_placed"
-      ) {
-        return;
-      }
+  const recordedAttempt = await tx.payment.findUnique({
+    where: { razorpayPaymentId: params.razorpayPaymentId },
+    select: { id: true }
+  });
+  if (recordedAttempt && recordedAttempt.id !== payment.id) {
+    throw new HttpError(400, "Razorpay order/payment mismatch", undefined, "PAYMENT_MISMATCH");
+  }
 
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: { status: "failed", rawPayload: params.rawPayload }
-      });
+  // Only an unpaid, unfulfilled order can be failed by an individual attempt.
+  if (
+    (payment.status !== "created" && payment.status !== "failed") ||
+    payment.razorpayPaymentId !== null ||
+    (order.status !== "pending" && order.status !== "payment_failed") ||
+    order.fulfillmentStage !== "order_placed"
+  ) {
+    return;
+  }
 
-      if (order.status !== "payment_failed") {
-        await tx.order.update({ where: { id: order.id }, data: { status: "payment_failed" } });
-      }
-    },
-    { isolationLevel: "Serializable" }
-  );
-}
+  await tx.payment.update({
+    where: { id: payment.id },
+    data: { status: "failed", rawPayload: params.rawPayload }
+  });
 
-function parseWebhookPayload(rawBody: Buffer): RazorpayWebhookPayload {
-  try {
-    const parsed = JSON.parse(rawBody.toString("utf8")) as RazorpayWebhookPayload;
-    return parsed;
-  } catch {
-    throw new HttpError(400, "Invalid webhook payload", undefined, "INVALID_WEBHOOK_PAYLOAD");
+  if (order.status !== "payment_failed") {
+    await tx.order.update({ where: { id: order.id }, data: { status: "payment_failed" } });
   }
 }
 
@@ -613,137 +534,44 @@ export async function verifyPayment(input: PaymentVerifyRequest, userId?: string
   };
 }
 
-
-export async function processRazorpayWebhook(params: {
-  rawBody: Buffer;
-  signatureHeader?: string;
-  eventIdHeader?: string;
-}): Promise<RazorpayWebhookResponse> {
-  ensureValidWebhookSignature(params.rawBody, params.signatureHeader);
-
-  const payload = parseWebhookPayload(params.rawBody);
+async function applyWebhook(tx: Prisma.TransactionClient, { event: payload, signature }: VerifiedWebhook) {
   const eventType = payload.event;
+  if (isRefundNotice(eventType)) return { manualCode: "PAYMENT_REFUND_REVIEW" };
 
-  if (!eventType) {
-    throw new HttpError(400, "Missing webhook event type", undefined, "INVALID_WEBHOOK_PAYLOAD");
-  }
+  if (eventType === "payment.captured" || eventType === "order.paid" || eventType === "payment.failed") {
+    const attempt = payload.payload.payment.entity;
+    if (!attempt?.id || !attempt.order_id) {
+      throw new HttpError(400, "Webhook missing payment/order identifiers", undefined, "INVALID_WEBHOOK_PAYLOAD");
+    }
+    if (eventType === "payment.failed") {
+      await markPaymentFailedInTransaction(tx, {
+        razorpayOrderId: attempt.order_id,
+        razorpayPaymentId: attempt.id,
+        rawPayload: payload
+      });
+      return {};
+    }
 
-  const webhookEventId = extractWebhookEventId({
-    headerEventId: params.eventIdHeader,
-    rawBody: params.rawBody,
-    payload
-  });
-
-  try {
-    await prisma.paymentWebhookEvent.create({
-      data: {
-        razorpayEventId: webhookEventId,
-        eventType,
-        payload
-      }
+    return confirmOrderPaymentInTransaction(tx, {
+      orderId: parseOrderIdHint(payload),
+      razorpayOrderId: attempt.order_id,
+      razorpayPaymentId: attempt.id,
+      razorpaySignature: signature,
+      rawPayload: payload,
+      captureEvidence: attempt
     });
-  } catch (error) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      (error as { code?: string }).code === "P2002"
-    ) {
-      return {
-        data: {
-          received: true,
-          event: eventType,
-          idempotent: true
-        }
-      };
-    }
-
-    throw error;
   }
+  return {};
+}
 
-  const razorpayOrderId = payload.payload?.payment?.entity?.order_id ?? payload.payload?.order?.entity?.id;
-  const razorpayPaymentId = payload.payload?.payment?.entity?.id;
-  const orderIdHint = parseOrderIdHint(payload);
+export async function processRazorpayWebhook(delivery: WebhookDelivery): Promise<RazorpayWebhookResponse> {
+  const verified = await ingestWebhook(delivery);
+  const result = await processWebhook(verified.id, applyWebhook, verified);
+  if (result.stockChanged) invalidateProductsListCache();
+  if (result.error) throw result.error;
+  return { data: { received: true, event: verified.event.event, idempotent: result.idempotent } };
+}
 
-  try {
-    switch (eventType) {
-      case "payment.captured":
-      case "order.paid": {
-        const attempt = payload.payload?.payment?.entity;
-        const orderEntityId = payload.payload?.order?.entity?.id;
-        if (!razorpayOrderId || !razorpayPaymentId || !attempt?.order_id ||
-          (orderEntityId !== undefined && orderEntityId !== attempt.order_id)) {
-          throw new HttpError(
-            400,
-            "Webhook missing payment/order identifiers",
-            { eventType },
-            "INVALID_WEBHOOK_PAYLOAD"
-          );
-        }
-
-        await retrySerializable(() => confirmOrderPayment({
-          orderId: orderIdHint,
-          razorpayOrderId,
-          razorpayPaymentId,
-          razorpaySignature: params.signatureHeader,
-          rawPayload: payload,
-          captureEvidence: payload.payload?.payment?.entity
-        }));
-        break;
-      }
-
-      case "payment.failed": {
-        const attemptOrderId = payload.payload?.payment?.entity?.order_id;
-        const orderEntityId = payload.payload?.order?.entity?.id;
-        if (
-          typeof attemptOrderId !== "string" || !attemptOrderId.trim() ||
-          typeof razorpayPaymentId !== "string" || !razorpayPaymentId.trim()
-        ) {
-          throw new HttpError(400, "Webhook missing payment/order identifiers", { eventType }, "INVALID_WEBHOOK_PAYLOAD");
-        }
-        if (orderEntityId !== undefined && orderEntityId !== attemptOrderId) {
-          throw new HttpError(400, "Razorpay order/payment mismatch", undefined, "PAYMENT_MISMATCH");
-        }
-
-        await retrySerializable(() => markPaymentFailedFromWebhook({
-          razorpayOrderId: attemptOrderId,
-          razorpayPaymentId,
-          rawPayload: payload
-        }));
-        break;
-      }
-
-      default:
-        break;
-    }
-
-    await prisma.paymentWebhookEvent.update({
-      where: { razorpayEventId: webhookEventId },
-      data: {
-        processedAt: new Date()
-      }
-    });
-  } catch (error) {
-    if (error instanceof HttpError && error.errorCode === "PAYMENT_ATTEMPT_CONFLICT") {
-      // Keep the signed conflict in the event ledger for financial reconciliation, not as a successful capture.
-      await prisma.paymentWebhookEvent.update({ where: { razorpayEventId: webhookEventId }, data: { processedAt: new Date() } });
-      throw error;
-    }
-    await prisma.paymentWebhookEvent.deleteMany({
-      where: {
-        razorpayEventId: webhookEventId,
-        processedAt: null
-      }
-    });
-
-    throw error;
-  }
-
-  return {
-    data: {
-      received: true,
-      event: eventType,
-      idempotent: false
-    }
-  };
+export function recoverPaymentWebhooks() {
+  return recoverWebhooks(applyWebhook, invalidateProductsListCache);
 }

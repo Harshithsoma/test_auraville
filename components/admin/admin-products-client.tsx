@@ -1488,7 +1488,7 @@ function buildProductPatchPayload(effectiveSlug: string) {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-sm font-semibold uppercase text-[var(--coral)]">Admin Products</p>
-            <h1 className="mt-2 text-3xl font-semibold">Products, variants, and images</h1>
+            <h1 className="mt-1 text-2xl font-semibold">Products, variants, and images</h1>
           </div>
           <div className="flex gap-2">
             <Button
@@ -1595,18 +1595,18 @@ function buildProductPatchPayload(effectiveSlug: string) {
           </div>
         ) : (
           <>
-            <div className="mt-4 hidden overflow-x-auto rounded-lg border border-[var(--line)] lg:block">
+            <div tabIndex={0} role="region" aria-label="Products table" className="focus-ring mt-4 hidden overflow-x-auto rounded-lg border border-[var(--line)] lg:block">
               <table className="min-w-full text-sm">
                 <thead className="bg-[var(--mint)] text-left text-xs uppercase tracking-wide text-[var(--muted)]">
                   <tr>
-                    <th className="px-3 py-3">Product</th>
-                    <th className="px-3 py-3">Slug</th>
-                    <th className="px-3 py-3">Category</th>
-                    <th className="px-3 py-3">Price</th>
-                    <th className="px-3 py-3">Stock</th>
-                    <th className="px-3 py-3">Storefront</th>
-                    <th className="px-3 py-3">Flags</th>
-                    <th className="px-3 py-3">Actions</th>
+                    <th scope="col" className="px-3 py-2">Product</th>
+                    <th scope="col" className="px-3 py-3">Slug</th>
+                    <th scope="col" className="px-3 py-3">Category</th>
+                    <th scope="col" className="px-3 py-3">Price</th>
+                    <th scope="col" className="px-3 py-3">Stock</th>
+                    <th scope="col" className="px-3 py-3">Storefront</th>
+                    <th scope="col" className="px-3 py-3">Flags</th>
+                    <th scope="col" className="px-3 py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1628,8 +1628,8 @@ function buildProductPatchPayload(effectiveSlug: string) {
                         <td className="px-3 py-3 text-xs">{product.slug}</td>
                         <td className="px-3 py-3 text-xs">{product.category.name}</td>
                         <td className="px-3 py-3">{formatPrice(product.price)}</td>
-                        <td className="px-3 py-3 text-xs">
-                          <p>{stock?.activeStock ?? 0} active / {stock?.totalStock ?? 0} total</p>
+                        <td className="px-3 py-2 text-xs">
+                          <p className="numeric">{stock?.activeStock ?? 0} active / {stock?.totalStock ?? 0} total</p>
                           <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-semibold uppercase tracking-wide">
                             {(stock?.activeStock ?? 0) <= 0 ? (
                               <span className="rounded bg-[#fff3f2] px-2 py-1 text-[var(--coral)]">Out of stock</span>
@@ -1640,7 +1640,7 @@ function buildProductPatchPayload(effectiveSlug: string) {
                             )}
                           </div>
                         </td>
-                        <td className="px-3 py-3 text-xs">
+                        <td className="px-3 py-2 text-xs">
                           <span
                             className={`rounded px-2 py-1 text-[11px] font-semibold ${
                               visibility.tone === "good"
@@ -1653,7 +1653,7 @@ function buildProductPatchPayload(effectiveSlug: string) {
                             {visibility.label}
                           </span>
                         </td>
-                        <td className="px-3 py-3 text-xs">
+                        <td className="px-3 py-2 text-xs">
                           <div className="flex flex-wrap gap-1">
                             <span
                               className={`rounded px-2 py-1 ${
@@ -1716,12 +1716,12 @@ function buildProductPatchPayload(effectiveSlug: string) {
               </table>
             </div>
 
-            <div className="mt-4 grid gap-3 lg:hidden">
+            <div className="mt-4 grid min-w-0 grid-cols-1 gap-3 lg:hidden">
               {products.map((product) => {
                 const stock = listStockSummary.get(product.id);
                 const visibility = getVisibilityHint(product);
                 return (
-                  <article className="rounded-lg border border-[var(--line)] bg-white p-4" key={product.id}>
+                  <article className="min-w-0 rounded-lg border border-[var(--line)] bg-white p-4" key={product.id}>
                     <div className="flex gap-3">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img alt={product.name} className="h-14 w-14 rounded object-cover" src={product.image} />
@@ -1757,7 +1757,7 @@ function buildProductPatchPayload(effectiveSlug: string) {
                         {visibility.label}
                       </span>
                     </div>
-                    <div className="mt-3 flex gap-2">
+                    <div className="mt-3 flex flex-wrap gap-2">
                       <Button
                         className="flex-1"
                         type="button"
@@ -1887,7 +1887,7 @@ function buildProductPatchPayload(effectiveSlug: string) {
         </div>
 
         {formError ? (
-          <div className="mt-4 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-3 text-sm text-[var(--coral)]">{formError}</div>
+          <div role="alert" className="mt-4 rounded-lg border border-[#e7c9c6] bg-[#fff7f7] p-3 text-sm text-[var(--coral)]">{formError}</div>
         ) : null}
         {formMessage ? (
           <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--mint)] p-3 text-sm text-[var(--leaf-deep)]">{formMessage}</div>
